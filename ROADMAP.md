@@ -1,0 +1,43 @@
+# Roadmap
+
+`ds-radar` compares a reference snapshot of a table with a current one and
+answers: *did anything change that should stop this pipeline?*
+
+Status legend: `[x]` done, `[ ]` planned.
+
+## Stage 1 - Drift metrics
+
+- [ ] Shared binning: reference-quantile bins for numeric columns, frequency
+      tables for categorical columns (with unseen categories)
+- [ ] Population stability index (PSI)
+- [ ] Two-sample Kolmogorov-Smirnov test
+- [ ] Chi-square test of homogeneity with sparse-category pooling
+- [ ] Jensen-Shannon distance
+
+## Stage 2 - Schema and quality
+
+- [ ] Schema diff: added / removed columns, dtype changes
+- [ ] Missing-value rate change per column
+- [ ] Cardinality change and new / vanished categories
+- [ ] Constant-column and duplicate-row checks
+
+## Stage 3 - Column profile and comparison
+
+- [ ] `compare(reference, current)` producing one result per column with the
+      metric chosen by column kind, plus graded status (ok / warn / drift)
+- [ ] Configurable thresholds and per-column overrides
+- [ ] End-to-end tests on generated snapshots with known, injected drift
+
+## Stage 4 - Report and CLI
+
+- [ ] Markdown, JSON and self-contained HTML reports
+- [ ] `ds-radar` command for CSV / Parquet snapshots
+- [ ] CI-gate mode: exit code from the worst status, with `--fail-on`
+- [ ] Bundled example data and a README quickstart that runs as a test
+
+## Ideas
+
+- Drift on a sample with a confidence interval for very large tables
+- Time-sliced comparison (many snapshots, drift over time)
+- Multivariate drift via a domain classifier
+- Rust or Go core for the binning pass, only if profiling shows it matters
