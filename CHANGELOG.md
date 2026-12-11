@@ -25,5 +25,11 @@ All notable changes to this project are documented here. The format follows
   value and reports the most frequent value's share in each snapshot.
 - `ds_radar.quality.duplicate_change`: duplicate-row rate over the shared
   columns or a key subset, with a Fisher exact test of the change.
+- `CardinalityChange.p_value`: Fisher exact test of the unseen-category share.
+- `ds_radar.compare`: runs every check on two frames and grades each finding
+  ok / warn / drift, gating effect-size thresholds on significance. Skips
+  distribution checks for datetime and identifier-like columns. Supports
+  global `Thresholds`, per-column overrides, forced column kinds, ignored
+  columns and key columns for duplicates.
 - `docs/design.md` covering binning, the four drift metrics, schema diff and the
   quality checks.

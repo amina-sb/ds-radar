@@ -53,6 +53,58 @@ print(f"plan    PSI={psi(train_plan, score_plan).statistic:.2f}")
 How the bins are chosen, why empty bins are smoothed the way they are, and the
 closed-form values the tests check against are in [docs/design.md](docs/design.md).
 
+## Compare two snapshots
+
+`compare` runs every check on two data frames and grades each finding `ok`,
+`warn` or `drift`. A size-type finding (PSI, KS, a jump in missing values or
+duplicates) is only raised when its test is also significant, so small
+snapshots do not produce alarms from sampling noise.
+
+```python
+import numpy as np
+import pandas as pd
+from ds_radar import compare
+
+rng = np.random.default_rng(1)
+
+
+def snapshot(n, first_id, age_mean=40.0):
+    return pd.DataFrame(
+        {
+            "user_id": [f"u{first_id + i}" for i in range(n)],
+            "age": rng.normal(age_mean, 10, n),
+            "plan": rng.choice(["free", "pro", "team"], n, p=[0.7, 0.25, 0.05]),
+            "spend": rng.lognormal(3, 1, n),
+        }
+    )
+
+
+ref = snapshot(10_000, 0)
+cur = snapshot(10_000, 10_000, age_mean=47.0)
+cur.loc[:799, "plan"] = "trial"  # a plan the model has never seen
+cur.loc[1_000:1_599, "spend"] = np.nan  # an upstream join started failing
+
+res = compare(ref, cur, overrides={"spend": {"missing_drift": 0.2}})
+print(f"overall: {res.status.value}")
+for col in res.columns:
+    print(f"{col.column:<8} {col.status.value:<6}", end=" ")
+    print(col.skipped or "; ".join(f.message for f in col.findings if f.status.value != "ok"))
+```
+
+`user_id` is recognised as an identifier and only checked for missing and
+constant values. Options:
+
+| Argument | Purpose |
+| --- | --- |
+| `thresholds` | a `Thresholds` with the warn / drift levels and `alpha` for every column |
+| `overrides` | per-column `Thresholds`, or a dict of the fields to change (`{"psi_drift": 0.5}`) |
+| `kinds` | force `"numeric"` or `"categorical"`, e.g. for integer codes |
+| `ignore` | columns to leave out of every check, including duplicates |
+| `keys` | columns that identify a row, for the duplicate check |
+
+Why the defaults are what they are is in [docs/design.md](docs/design.md),
+section 9.
+
 ## License
 
 MIT

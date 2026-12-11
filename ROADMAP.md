@@ -21,12 +21,12 @@ Status legend: `[x]` done, `[ ]` planned.
 - [x] Cardinality change and new / vanished categories
 - [x] Constant-column and duplicate-row checks
 
-## Stage 3 - Column profile and comparison
+## Stage 3 - Column profile and comparison (done)
 
-- [ ] `compare(reference, current)` producing one result per column with the
+- [x] `compare(reference, current)` producing one result per column with the
       metric chosen by column kind, plus graded status (ok / warn / drift)
-- [ ] Configurable thresholds and per-column overrides
-- [ ] End-to-end tests on generated snapshots with known, injected drift
+- [x] Configurable thresholds and per-column overrides
+- [x] End-to-end tests on generated snapshots with known, injected drift
 
 ## Stage 4 - Report and CLI
 
@@ -36,6 +36,9 @@ Status legend: `[x]` done, `[ ]` planned.
 - [ ] Bundled example data and a README quickstart that runs as a test
 
 ## Ideas
+
+- Detect numeric identifiers (monotone, all distinct) in addition to string ones
+- Weight columns by importance instead of worst-of grading
 
 - Drift on a sample with a confidence interval for very large tables
 - Time-sliced comparison (many snapshots, drift over time)
