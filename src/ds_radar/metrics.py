@@ -10,8 +10,9 @@ from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+from scipy import stats
 
-from ds_radar.binning import ColumnKind, bin_columns
+from ds_radar.binning import ColumnKind, bin_columns, infer_kind
 
 DEFAULT_EPS = 1e-4
 
@@ -125,4 +126,28 @@ def js_distance(
         statistic=js_distance_from_counts(b.reference, b.current),
         n_reference=b.n_reference,
         n_current=b.n_current,
+    )
+
+
+def ks_test(reference: ArrayLike, current: ArrayLike) -> DriftResult:
+    """Two-sample Kolmogorov-Smirnov test on a numeric column (missing values dropped).
+
+    The statistic is the largest gap between the two empirical CDFs. It needs
+    no binning, but with large samples the p-value flags differences far too
+    small to matter, so gate on the statistic rather than on the p-value.
+    """
+    if infer_kind(reference) is not ColumnKind.NUMERIC:
+        raise ValueError("the KS test needs a numeric column")
+    x = np.asarray(reference, dtype=np.float64).ravel()
+    y = np.asarray(current, dtype=np.float64).ravel()
+    x, y = x[~np.isnan(x)], y[~np.isnan(y)]
+    if x.size == 0 or y.size == 0:
+        raise ValueError("both samples need at least one non-missing value")
+    res = stats.ks_2samp(x, y)
+    return DriftResult(
+        metric="ks",
+        statistic=float(res.statistic),
+        n_reference=int(x.size),
+        n_current=int(y.size),
+        p_value=float(res.pvalue),
     )

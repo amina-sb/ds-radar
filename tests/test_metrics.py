@@ -1,7 +1,14 @@
 import numpy as np
 import pytest
+from scipy import stats
 
-from ds_radar.metrics import js_distance, js_distance_from_counts, psi, psi_from_counts
+from ds_radar.metrics import (
+    js_distance,
+    js_distance_from_counts,
+    ks_test,
+    psi,
+    psi_from_counts,
+)
 
 
 def test_psi_hand_computed() -> None:
@@ -108,3 +115,30 @@ def test_js_distance_on_columns() -> None:
     assert same.metric == "js_distance"
     assert same.statistic < 0.05 < 0.2 < shifted.statistic < 1.0
     assert js_distance(["a", "b"], ["c", "d"]).statistic == pytest.approx(1.0)
+
+
+def test_ks_statistic_of_normal_shift() -> None:
+    # sup_x |Phi(x) - Phi(x - mu)| = 2 * Phi(mu / 2) - 1
+    rng = np.random.default_rng(4)
+    mu = 1.0
+    res = ks_test(rng.normal(size=20_000), rng.normal(mu, 1.0, 20_000))
+    assert res.metric == "ks"
+    assert res.statistic == pytest.approx(2 * stats.norm.cdf(mu / 2) - 1, abs=0.02)
+    assert res.p_value is not None and res.p_value < 1e-10
+
+
+def test_ks_same_distribution_and_missing_values() -> None:
+    rng = np.random.default_rng(5)
+    ref = rng.normal(size=2_000)
+    cur = np.append(rng.normal(size=2_000), [np.nan] * 50)
+    res = ks_test(ref, cur)
+    assert res.n_current == 2_000
+    assert res.statistic < 0.05
+    assert res.p_value is not None and res.p_value > 0.01
+
+
+def test_ks_rejects_categorical_and_empty() -> None:
+    with pytest.raises(ValueError, match="numeric"):
+        ks_test(["a", "b"], ["a"])
+    with pytest.raises(ValueError, match="non-missing"):
+        ks_test([1.0, 2.0], [np.nan])
