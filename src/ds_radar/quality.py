@@ -65,6 +65,9 @@ class CardinalityChange:
     ``new`` and ``vanished`` are ordered by frequency in the snapshot where
     they occur, most frequent first. ``new_share`` is the fraction of current
     non-missing rows that hold a category never seen in the reference.
+    ``p_value`` is Fisher's exact test of that share against the reference's
+    zero: a small reference can miss a rare category by chance, a large one
+    cannot.
     """
 
     n_unique_reference: int
@@ -72,6 +75,7 @@ class CardinalityChange:
     new: list[object]
     vanished: list[object]
     new_share: float
+    p_value: float
 
     @property
     def ratio(self) -> float:
@@ -86,12 +90,14 @@ def cardinality_change(reference: ArrayLike, current: ArrayLike) -> CardinalityC
         raise ValueError("both snapshots need at least one non-missing value")
     new = cur[~cur.index.isin(ref.index)]
     vanished = ref[~ref.index.isin(cur.index)]
+    n_ref, n_cur, n_new = int(ref.sum()), int(cur.sum()), int(new.sum())
     return CardinalityChange(
         n_unique_reference=len(ref),
         n_unique_current=len(cur),
         new=list(new.index),
         vanished=list(vanished.index),
-        new_share=float(new.sum() / cur.sum()),
+        new_share=n_new / n_cur,
+        p_value=_rate_p_value(0, n_ref, n_new, n_cur),
     )
 
 

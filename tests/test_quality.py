@@ -52,11 +52,20 @@ def test_cardinality_new_and_vanished_categories() -> None:
     assert res.vanished == ["MX"]
     assert res.new_share == pytest.approx(0.2)
     assert res.ratio == pytest.approx(4 / 3)
+    assert res.p_value < 1e-6
 
 
 def test_cardinality_unchanged() -> None:
     res = cardinality_change([1, 2, 2, 3], [3, 1, 2])
     assert (res.new, res.vanished, res.new_share, res.ratio) == ([], [], 0.0, 1.0)
+    assert res.p_value == 1.0
+
+
+def test_new_category_against_a_small_reference_is_not_significant() -> None:
+    # a 2% category can easily be absent from 20 reference rows (0.98**20 = 0.67)
+    res = cardinality_change(["a"] * 20, ["a"] * 98 + ["b"] * 2)
+    assert res.new == ["b"]
+    assert res.p_value > 0.5
 
 
 def test_cardinality_needs_values() -> None:
