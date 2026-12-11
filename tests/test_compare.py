@@ -171,3 +171,69 @@ def test_skipped_columns_still_get_quality_checks() -> None:
 def test_small_categorical_column_is_not_mistaken_for_an_identifier() -> None:
     ref = pd.DataFrame({"city": [f"c{i}" for i in range(30)]})
     assert compare(ref, ref).column("city").skipped is None
+
+
+def test_per_column_override_loosens_one_column_only() -> None:
+    rng = np.random.default_rng(11)
+    ref = _frame(rng, 5_000).assign(income=rng.normal(50, 10, 5_000))
+    cur = _frame(rng, 5_000, shift=6.0).assign(income=rng.normal(56, 10, 5_000))
+    res = compare(ref, cur, overrides={"age": {"psi_drift": 1.0, "ks_drift": 1.0}})
+    assert res.column("age").status is Status.WARN
+    assert res.column("income").status is Status.DRIFT
+
+
+def test_override_with_a_full_thresholds_object() -> None:
+    rng = np.random.default_rng(12)
+    ref, cur = _frame(rng, 2_000), _frame(rng, 2_000)
+    cur.loc[:99, "age"] = np.nan  # +5 points missing
+    res = compare(ref, cur, overrides={"age": Thresholds(missing_warn=0.5, missing_drift=0.6)})
+    assert res.column("age").status is Status.OK
+
+
+def test_forced_categorical_kind_for_a_code_column() -> None:
+    rng = np.random.default_rng(13)
+    ref = pd.DataFrame({"code": rng.choice([10, 20, 30], 3_000, p=[0.6, 0.3, 0.1])})
+    cur = pd.DataFrame({"code": rng.choice([10, 20, 30, 40], 3_000, p=[0.5, 0.3, 0.1, 0.1])})
+    res = compare(ref, cur, kinds={"code": "categorical"})
+    report = res.column("code")
+    assert report.kind.value == "categorical"
+    assert "ks" not in report.drift
+    assert report.cardinality is not None and report.cardinality.new == [40]
+
+
+def test_ignored_columns_are_dropped_from_every_check() -> None:
+    rng = np.random.default_rng(14)
+    ref = _frame(rng, 1_000).assign(batch=1, loaded_at=range(1_000))
+    cur = _frame(rng, 1_000)
+    cur = pd.concat([cur, cur.head(50)], ignore_index=True).assign(loaded_at=range(1_050))
+    noisy = compare(ref, cur)
+    assert noisy.duplicates.duplicates_current == 0  # loaded_at makes every row unique
+    assert noisy.schema.removed == ["batch"]
+    res = compare(ref, cur, ignore=["batch", "loaded_at"])
+    assert res.ignored == ["batch", "loaded_at"]
+    assert res.schema.unchanged
+    assert res.duplicates.duplicates_current == 50
+    assert [c.column for c in res.columns] == ["age", "plan"]
+
+
+def test_key_columns_for_duplicates() -> None:
+    ref = pd.DataFrame({"id": range(500), "v": np.arange(500.0)})
+    cur = ref.copy()
+    cur.loc[:19, "id"] = 499  # 20 rows share one id
+    assert compare(ref, cur).duplicates.duplicates_current == 0
+    dup = compare(ref, cur, keys=["id"]).duplicates
+    assert dup.columns == ["id"] and dup.duplicates_current == 20
+
+
+def test_configuration_typos_raise() -> None:
+    df = pd.DataFrame({"a": [1.0, 2.0]})
+    with pytest.raises(ValueError, match="neither snapshot"):
+        compare(df, df, ignore=["b"])
+    with pytest.raises(ValueError, match="neither snapshot"):
+        compare(df, df, overrides={"b": {"psi_warn": 0.2}})
+    with pytest.raises(ValueError, match="unknown threshold"):
+        compare(df, df, overrides={"a": {"psi_wran": 0.2}})
+    with pytest.raises(ValueError, match="neither snapshot"):
+        compare(df, df, kinds={"b": "numeric"})
+    with pytest.raises(ValueError, match="cannot also be ignored"):
+        compare(df.assign(k=1), df.assign(k=1), keys=["k"], ignore=["k"])

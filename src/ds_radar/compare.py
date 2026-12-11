@@ -14,8 +14,10 @@ changes in large ones.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, fields, replace
 from enum import Enum
+from typing import Any
 
 import pandas as pd
 
@@ -145,6 +147,7 @@ class Comparison:
     columns: list[ColumnReport]
     table_findings: list[Finding]
     thresholds: Thresholds
+    ignored: list[str] = field(default_factory=list)
 
     @property
     def status(self) -> Status:
@@ -185,11 +188,12 @@ ID_UNIQUE_RATIO = 0.95
 ID_MIN_UNIQUE = 50
 
 
-def _skip_reason(ref: pd.Series, kind: ColumnKind) -> str | None:
+def _skip_reason(ref: pd.Series, kind: ColumnKind, *, check_identifier: bool) -> str | None:
     """Why the distribution of this column should not be compared, if it should not.
 
     Timestamps move forward between snapshots by construction, and identifiers
-    are new in every batch, so both would always be graded as drift.
+    are new in every batch, so both would always be graded as drift. A column
+    whose kind was set explicitly is never treated as an identifier.
     """
     dtype = ref.dtype
     if (
@@ -198,7 +202,7 @@ def _skip_reason(ref: pd.Series, kind: ColumnKind) -> str | None:
         or isinstance(dtype, pd.PeriodDtype)
     ):
         return "datetime column"
-    if kind is ColumnKind.CATEGORICAL:
+    if check_identifier and kind is ColumnKind.CATEGORICAL:
         values = ref.dropna()
         n_unique = values.nunique()
         if n_unique >= ID_MIN_UNIQUE and n_unique >= ID_UNIQUE_RATIO * len(values):
@@ -207,9 +211,15 @@ def _skip_reason(ref: pd.Series, kind: ColumnKind) -> str | None:
 
 
 def _compare_column(
-    name: str, ref: pd.Series, cur: pd.Series, kind_changed: bool, t: Thresholds
+    name: str,
+    ref: pd.Series,
+    cur: pd.Series,
+    *,
+    kind_changed: bool,
+    forced_kind: ColumnKind | None,
+    t: Thresholds,
 ) -> ColumnReport:
-    kind = infer_kind(ref)
+    kind = infer_kind(ref) if forced_kind is None else forced_kind
     miss = missing_change(ref, cur)
     const = constant_change(ref, cur)
     findings = [
@@ -224,7 +234,7 @@ def _compare_column(
         msg = f"column became constant ({const.top_value_current!r})"
         findings.append(Finding("constant", Status.DRIFT, msg))
 
-    skipped = _skip_reason(ref, kind)
+    skipped = _skip_reason(ref, kind, check_identifier=forced_kind is None)
     if skipped is not None:
         return ColumnReport(name, kind, findings, miss, const, skipped=skipped)
     comparable = not kind_changed and const.n_unique_reference > 0 and const.n_unique_current > 0
@@ -254,21 +264,77 @@ def _compare_column(
     return ColumnReport(name, kind, findings, miss, const, drift, card)
 
 
+ThresholdOverride = Thresholds | Mapping[str, Any]
+
+
+def _resolve_thresholds(base: Thresholds, override: ThresholdOverride, column: str) -> Thresholds:
+    if isinstance(override, Thresholds):
+        return override
+    known = {f.name for f in fields(Thresholds)}
+    unknown = sorted(set(override) - known)
+    if unknown:
+        raise ValueError(f"unknown threshold(s) for column {column!r}: {unknown}")
+    return replace(base, **override)
+
+
+def _check_names(names: Iterable[str], available: set[str], what: str) -> None:
+    unknown = sorted(set(names) - available)
+    if unknown:
+        raise ValueError(f"{what} name column(s) in neither snapshot: {unknown}")
+
+
 def compare(
     reference: pd.DataFrame,
     current: pd.DataFrame,
     *,
     thresholds: Thresholds | None = None,
+    overrides: Mapping[str, ThresholdOverride] | None = None,
+    kinds: Mapping[str, ColumnKind | str] | None = None,
+    ignore: Iterable[str] = (),
+    keys: Sequence[str] | None = None,
 ) -> Comparison:
-    """Compare a reference and a current snapshot of the same table."""
+    """Compare a reference and a current snapshot of the same table.
+
+    ``thresholds`` apply to every column and to the table-level checks.
+    ``overrides`` maps a column to its own :class:`Thresholds`, or to a dict of
+    the fields to change from ``thresholds`` (``{"psi_drift": 0.5}``).
+    ``kinds`` forces a column to be compared as numeric or categorical, e.g. a
+    small-integer code column as categorical. ``ignore`` drops columns from
+    every check, including the schema diff and duplicate detection. ``keys``
+    are the columns that identify a row for the duplicate check (default: all
+    shared columns). Column names that match nothing raise ``ValueError``, so
+    a typo in a config cannot silently disable a check.
+    """
     t = Thresholds() if thresholds is None else thresholds
     reference = reference.rename(columns=str)
     current = current.rename(columns=str)
+    available = set(reference.columns) | set(current.columns)
+    ignored = [str(c) for c in ignore]
+    overrides = {str(c): o for c, o in (overrides or {}).items()}
+    forced = {str(c): ColumnKind(k) for c, k in (kinds or {}).items()}
+    _check_names(ignored, available, "ignore")
+    _check_names(overrides, available, "overrides")
+    _check_names(forced, available, "kinds")
+    if keys is not None:
+        _check_names([str(k) for k in keys], available, "keys")
+        if set(map(str, keys)) & set(ignored):
+            raise ValueError("a key column cannot also be ignored")
+
+    reference = reference.drop(columns=ignored, errors="ignore")
+    current = current.drop(columns=ignored, errors="ignore")
     diff = schema_diff(reference, current)
     kind_changed = {ch.column for ch in diff.dtype_changes if ch.kind_changed}
-    dups = duplicate_change(reference, current)
+    dups = duplicate_change(reference, current, subset=keys)
     columns = [
-        _compare_column(c, reference[c], current[c], c in kind_changed, t) for c in diff.common
+        _compare_column(
+            c,
+            reference[c],
+            current[c],
+            kind_changed=c in kind_changed,
+            forced_kind=forced.get(c),
+            t=_resolve_thresholds(t, overrides[c], c) if c in overrides else t,
+        )
+        for c in diff.common
     ]
     table = _schema_findings(diff) + [_duplicate_finding(dups, t)]
-    return Comparison(diff, dups, columns, table, t)
+    return Comparison(diff, dups, columns, table, t, ignored)
