@@ -1,0 +1,38 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from ds_radar.quality import missing_change
+
+
+def test_missing_rates_and_delta() -> None:
+    ref = [1.0] * 98 + [np.nan] * 2
+    cur = [1.0] * 70 + [None] * 30
+    res = missing_change(ref, cur)
+    assert res.rate_reference == pytest.approx(0.02)
+    assert res.rate_current == pytest.approx(0.30)
+    assert res.delta == pytest.approx(0.28)
+    assert res.p_value < 1e-6
+
+
+def test_no_missing_anywhere() -> None:
+    res = missing_change([1, 2, 3], [4, 5])
+    assert (res.missing_reference, res.missing_current, res.delta, res.p_value) == (0, 0, 0.0, 1.0)
+
+
+def test_small_snapshot_is_not_significant() -> None:
+    # one missing value out of ten is not evidence of a change
+    res = missing_change(["a"] * 10, ["a"] * 9 + [None])
+    assert res.delta == pytest.approx(0.1)
+    assert res.p_value > 0.5
+
+
+def test_missing_markers() -> None:
+    cur = pd.Series([pd.NaT, pd.Timestamp("2026-01-01"), None], dtype="datetime64[ns]")
+    assert missing_change(pd.to_datetime(["2026-01-01"]), cur).missing_current == 2
+    assert missing_change(pd.array([1, None], dtype="Int64"), [1]).missing_reference == 1
+
+
+def test_empty_snapshot_raises() -> None:
+    with pytest.raises(ValueError, match="at least one row"):
+        missing_change([], [1])
