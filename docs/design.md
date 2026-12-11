@@ -223,7 +223,112 @@ often the more serious fault (two versions of the same order).
 The rate change is tested with Fisher's exact test for the same reason as the
 missing rate: the reference usually has zero duplicates.
 
-## 9. Known limitations
+## 9. Grading (`compare.py`)
+
+`compare` turns every check into a `Finding` graded `ok`, `warn` or `drift`.
+A column's status is its worst finding; the comparison's status is the worst of
+the table findings (schema, duplicates) and all columns. Worst-of keeps the
+rule easy to state in a CI gate ("fail on any drift") at the cost of not
+weighting columns by importance; per-column overrides cover that.
+
+### Effect size, gated by significance
+
+Each size-type check has a warn and a drift threshold on an effect size (PSI,
+KS statistic, change in a rate), and is only graded above `ok` if its test is
+significant at `alpha` (default 0.01):
+
+| Check | Graded value | Gate |
+| --- | --- | --- |
+| `psi` | PSI | chi-square test on the same bins |
+| `ks` | KS statistic `D` | KS p-value |
+| `missing` | increase in missing rate | Fisher exact test |
+| `new_categories` | share of current rows in unseen categories | Fisher exact test |
+| `duplicates` | increase in duplicate-row rate | Fisher exact test |
+
+Neither half works alone. A p-value on a million-row table flags changes no
+one would act on (section 5). A fixed PSI threshold fires on noise in small
+snapshots: under no drift, `n m / (n + m) * PSI` is asymptotically
+`chi2(B - 1)` (Yurdakul, 2018; locally PSI is the Pearson statistic of the
+`2 x B` table divided by `n m / (n + m)`), so
+
+```
+E[PSI | no drift] ~ (B - 1) * (1/n + 1/m)
+```
+
+With `B = 10` bins that is 0.18 for 100 rows in each snapshot, 0.018 for
+1,000 and 0.0018 for 10,000. At 100 rows the *expected* PSI of two samples from
+the same population is above the 0.1 warn level. Measured on 200 pairs of
+identical 100-row snapshots, ungated PSI and KS flagged 181 of them; gated, 4
+(two tests at `alpha = 0.01` each, so about 2% is the expected rate).
+
+The chi-square test gates PSI because it runs on exactly the same bins and is
+the test PSI's own null distribution comes from. Its sparse-bin pooling has
+one side effect worth knowing: a column where every value is distinct pools
+into a single bin and gets p = 1, so a high PSI on such a column is never
+graded. Identifier columns are skipped anyway (below).
+
+**Alternatives considered.** A Bonferroni or Holm correction across columns
+would hold the table-wide false-alarm rate fixed as columns are added, but it
+makes a column's verdict depend on how many other columns the table has, which
+is hard to explain in a report; `alpha` can be lowered instead. Gating on a
+bootstrap confidence interval for PSI is more exact for small samples but costs
+hundreds of rebinnings per column.
+
+### Default thresholds
+
+- **PSI** 0.1 / 0.25, the conventional levels (section 3).
+- **KS** 0.125 / 0.2, chosen so both metrics grade a location shift alike. For
+  a normal column shifted by `mu` standard deviations, PSI is about `mu^2`
+  (section 3) and `D = 2 Phi(mu / 2) - 1` (section 5). PSI = 0.1 and 0.25 give
+  `mu` = 0.316 and 0.5, hence `D` = 0.126 and 0.197.
+- **Missing rate** +2 / +10 percentage points. Only increases are graded: a
+  falling missing rate is usually a fix, and when it comes from a new default
+  filled in upstream, PSI on the column catches the changed distribution.
+- **Unseen-category share** 1% / 5% of current rows (section 8).
+- **Duplicate rate** +0.1 / +1 percentage points. Duplicates are rare in a
+  healthy table and each one is a double-counted fact, so these are tight.
+
+### Findings that are not thresholded
+
+- A removed column is `drift`: any consumer that reads it breaks.
+- An added column is `warn`: nothing breaks, but someone should know.
+- A dtype change is `warn`, or `drift` if the column moved between numeric and
+  categorical (section 7); such a column gets no drift metrics, because its
+  values in the two snapshots are not comparable.
+- A column that became constant is `drift` (section 8).
+
+### Columns whose distribution is not compared
+
+Some columns change between snapshots by construction and would always be
+graded `drift`:
+
+- **Datetime, timedelta and period columns.** A `created_at` column in this
+  week's batch lies entirely after last week's.
+- **Identifier-like strings.** A categorical column where at least 95% of the
+  reference values are distinct, and there are at least 50 of them (an order
+  ID, a UUID). Every current value is a new category. The minimum count keeps
+  short tables with a handful of distinct labels from being caught.
+
+These columns still get the missing-value and constant checks - an ID column
+that is suddenly empty or constant is a real fault - and their report says why
+the rest was skipped. Numeric identifiers (an auto-increment key) cannot be told
+apart from a numeric feature by their values; pass them to `ignore`. A column
+whose kind is set explicitly with `kinds` is never treated as an identifier.
+
+### Configuration
+
+`overrides` takes either a full `Thresholds` for a column or a dict of the
+fields to change from the global thresholds. The dict form is what a config
+file will produce in the CLI, and it means a column override does not silently
+reset every other threshold to its default. Every column name in `ignore`,
+`overrides`, `kinds` and `keys` must exist in at least one snapshot; a typo
+raises instead of disabling a check.
+
+Ignored columns are dropped before the schema diff and the duplicate check, so
+a per-row load timestamp, present in both snapshots, does not make every
+double-loaded row look unique.
+
+## 10. Known limitations
 
 - All metrics are univariate. A change in the joint distribution with stable
   marginals (two columns that used to be correlated and no longer are) is not
@@ -232,6 +337,10 @@ missing rate: the reference usually has zero duplicates.
   `n_bins` are not comparable.
 - Infinite values in a numeric column fall into the outer bins for PSI, JS and
   chi-square, but are ordinary (extreme) values for KS.
+- Grading takes the worst finding, so one unimportant column can fail a whole
+  comparison; use `overrides` or `ignore` for columns that are expected to move.
+- The identifier heuristic misses IDs with repeated values (a customer ID in an
+  orders table) and numeric keys; both need `ignore`.
 
 ## References
 
