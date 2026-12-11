@@ -1,0 +1,91 @@
+"""Two-sample drift metrics for a single column.
+
+Each metric has a ``*_from_counts`` form that works on aligned counts (see
+:mod:`ds_radar.binning`) and a value-level form that bins raw samples first.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from ds_radar.binning import ColumnKind, bin_columns
+
+DEFAULT_EPS = 1e-4
+
+
+@dataclass(frozen=True)
+class DriftResult:
+    """One drift statistic for one column.
+
+    ``p_value`` is ``None`` for divergence measures that are not tests.
+    ``effect_size`` is a sample-size-free companion of a test statistic
+    (Cramer's V for the chi-square test); ``None`` when not applicable.
+    """
+
+    metric: str
+    statistic: float
+    n_reference: int
+    n_current: int
+    p_value: float | None = None
+    effect_size: float | None = None
+
+
+def _aligned(reference: ArrayLike, current: ArrayLike) -> tuple[NDArray[np.float64], ...]:
+    e = np.asarray(reference, dtype=np.float64).ravel()
+    a = np.asarray(current, dtype=np.float64).ravel()
+    if e.shape != a.shape:
+        raise ValueError(f"count vectors differ in length: {e.size} vs {a.size}")
+    if e.size == 0:
+        raise ValueError("count vectors are empty")
+    if (e < 0).any() or (a < 0).any():
+        raise ValueError("counts must be non-negative")
+    if e.sum() == 0 or a.sum() == 0:
+        raise ValueError("count vectors must have a positive total")
+    return e, a
+
+
+def _smoothed_proportions(counts: NDArray[np.float64], eps: float) -> NDArray[np.float64]:
+    p = counts / counts.sum()
+    return (p + eps) / (1.0 + eps * p.size)
+
+
+def psi_from_counts(reference: ArrayLike, current: ArrayLike, *, eps: float = DEFAULT_EPS) -> float:
+    """Population stability index of two count vectors over the same bins.
+
+    ``PSI = sum_i (a_i - e_i) * ln(a_i / e_i)`` with ``e`` and ``a`` the
+    reference and current proportions. ``eps`` is added to every proportion
+    (then renormalised) so that empty bins give a large but finite term.
+    PSI is symmetric in its two arguments.
+    """
+    if eps <= 0:
+        raise ValueError("eps must be positive")
+    e, a = _aligned(reference, current)
+    pe = _smoothed_proportions(e, eps)
+    pa = _smoothed_proportions(a, eps)
+    return float(np.sum((pa - pe) * np.log(pa / pe)))
+
+
+def psi(
+    reference: ArrayLike,
+    current: ArrayLike,
+    *,
+    kind: ColumnKind | str | None = None,
+    n_bins: int = 10,
+    eps: float = DEFAULT_EPS,
+) -> DriftResult:
+    """Population stability index of a column, binned by :func:`ds_radar.binning.bin_columns`.
+
+    Rule of thumb: below 0.1 stable, 0.1-0.25 moderate shift, above 0.25 a
+    significant shift. The value depends on the binning, so compare PSI only
+    across runs that use the same ``n_bins``.
+    """
+    b = bin_columns(reference, current, kind=kind, n_bins=n_bins)
+    return DriftResult(
+        metric="psi",
+        statistic=psi_from_counts(b.reference, b.current, eps=eps),
+        n_reference=b.n_reference,
+        n_current=b.n_current,
+    )
