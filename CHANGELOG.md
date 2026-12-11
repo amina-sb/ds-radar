@@ -16,4 +16,10 @@ All notable changes to this project are documented here. The format follows
 - `ds_radar.metrics`: population stability index, Jensen-Shannon distance,
   two-sample Kolmogorov-Smirnov test and chi-square homogeneity test with
   sparse-bin pooling and Cramer's V.
-- `docs/design.md` covering binning and the four drift metrics.
+- `ds_radar.schema.schema_diff`: added, removed and retyped columns, flagging
+  dtype changes that move a column between numeric and categorical.
+- `ds_radar.quality`: missing-value rate change with a Fisher exact test, and
+  cardinality change with new / vanished categories and the share of current rows
+  in unseen categories.
+- `docs/design.md` covering binning, the four drift metrics, schema diff and the
+  quality checks.

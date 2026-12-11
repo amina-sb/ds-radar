@@ -159,7 +159,41 @@ results jump between columns with two and three categories.
 bin is shared, independent of sample size - the same reason as for KS: on big
 tables the p-value alone saturates.
 
-## 7. Known limitations
+## 7. Schema diff (`schema.py`)
+
+Columns are matched by name, compared as strings, because a snapshot that went
+through CSV has string headers even if it was written from a frame with integer
+column labels. Column order is ignored: reordering columns is not a change a
+downstream consumer that selects by name would notice. Duplicate names are
+rejected rather than silently matched to the first occurrence.
+
+A dtype change records whether the column also changed *kind* (numeric vs
+categorical). The distinction matters because the common case of an integer
+column becoming `float64` only means missing values appeared - the missing-rate
+check reports that - while `int64 -> object` usually means a parsing or upstream
+format change and the column can no longer be compared with numeric metrics.
+
+## 8. Data-quality changes (`quality.py`)
+
+### Missing-value rate
+
+Reported as both rates and the absolute change in percentage points; a
+relative change ("missing rate up 10x") is misleading when the reference rate
+is 0.1%. Significance comes from Fisher's exact test on the 2 x 2 table of
+(missing, present) counts. A chi-square test was the alternative, but the
+common case of a column with no missing values in the reference gives an empty
+cell with zero expected count, where the approximation is invalid; Fisher's
+test has no such restriction and is cheap at these table sizes.
+
+### Cardinality
+
+The headline number is `new_share`: the fraction of current rows whose value
+was never seen in the reference. A model with a fixed vocabulary, target
+encoder or one-hot encoder maps all of these rows to an "unknown" bucket, so
+this is closer to the actual impact than the count of new categories - one new
+category holding 20% of rows is worse than fifty that hold 0.1% between them.
+
+## 9. Known limitations
 
 - All metrics are univariate. A change in the joint distribution with stable
   marginals (two columns that used to be correlated and no longer are) is not

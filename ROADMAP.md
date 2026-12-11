@@ -16,9 +16,9 @@ Status legend: `[x]` done, `[ ]` planned.
 
 ## Stage 2 - Schema and quality
 
-- [ ] Schema diff: added / removed columns, dtype changes
-- [ ] Missing-value rate change per column
-- [ ] Cardinality change and new / vanished categories
+- [x] Schema diff: added / removed columns, dtype changes
+- [x] Missing-value rate change per column
+- [x] Cardinality change and new / vanished categories
 - [ ] Constant-column and duplicate-row checks
 
 ## Stage 3 - Column profile and comparison
