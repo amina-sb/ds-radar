@@ -2,7 +2,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ds_radar.quality import cardinality_change, constant_change, missing_change
+from ds_radar.quality import (
+    cardinality_change,
+    constant_change,
+    duplicate_change,
+    missing_change,
+)
 
 
 def test_missing_rates_and_delta() -> None:
@@ -90,3 +95,49 @@ def test_all_missing_snapshot_counts_as_constant() -> None:
     assert res.top_value_current is None
     assert np.isnan(res.top_share_current)
     assert res.became_constant
+
+
+def test_duplicate_rows_after_a_double_load() -> None:
+    ref = pd.DataFrame({"id": range(100), "amount": np.arange(100) * 1.5})
+    # the last 20 rows of the batch were appended twice
+    cur = pd.concat([ref, ref.tail(20)], ignore_index=True)
+    res = duplicate_change(ref, cur)
+    assert res.columns == ["id", "amount"]
+    assert (res.duplicates_reference, res.duplicates_current) == (0, 20)
+    assert res.rate_current == pytest.approx(20 / 120)
+    assert res.p_value < 1e-4
+
+
+def test_three_identical_rows_are_two_duplicates() -> None:
+    df = pd.DataFrame({"a": [1, 1, 1, 2]})
+    assert duplicate_change(df, df).duplicates_current == 2
+
+
+def test_duplicates_ignore_columns_not_in_both_snapshots() -> None:
+    ref = pd.DataFrame({"a": [1, 1, 2]})
+    cur = pd.DataFrame({"a": [1, 1, 2], "loaded_at": [1, 2, 3]})
+    res = duplicate_change(ref, cur)
+    assert res.columns == ["a"]
+    assert res.duplicates_current == 1
+
+
+def test_duplicate_keys_with_subset() -> None:
+    ref = pd.DataFrame({"id": [1, 2, 3], "v": [1.0, 2.0, 3.0]})
+    cur = pd.DataFrame({"id": [1, 2, 2], "v": [1.0, 2.0, 2.5]})
+    assert duplicate_change(ref, cur).duplicates_current == 0
+    assert duplicate_change(ref, cur, subset=["id"]).duplicates_current == 1
+
+
+def test_missing_values_compare_equal_for_duplicates() -> None:
+    df = pd.DataFrame({"a": [np.nan, np.nan], "b": [None, None]})
+    assert duplicate_change(df, df).duplicates_reference == 1
+
+
+def test_duplicate_change_validates_input() -> None:
+    df = pd.DataFrame({"a": [1]})
+    with pytest.raises(ValueError, match="not in both"):
+        duplicate_change(df, df, subset=["b"])
+    with pytest.raises(ValueError, match="no columns in common"):
+        duplicate_change(df, pd.DataFrame({"b": [1]}))
+    with pytest.raises(ValueError, match="at least one row"):
+        duplicate_change(df.iloc[:0], df)

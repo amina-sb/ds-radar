@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import pandas as pd
 from numpy.typing import ArrayLike
 from scipy import stats
+
+
+def _rate_p_value(k_ref: int, n_ref: int, k_cur: int, n_cur: int) -> float:
+    """Fisher exact p-value for ``k_ref / n_ref`` vs ``k_cur / n_cur``; 1 if neither has events."""
+    if k_ref + k_cur == 0:
+        return 1.0
+    table = [[k_ref, n_ref - k_ref], [k_cur, n_cur - k_cur]]
+    return float(stats.fisher_exact(table).pvalue)
 
 
 @dataclass(frozen=True)
@@ -45,8 +54,7 @@ def missing_change(reference: ArrayLike, current: ArrayLike) -> MissingChange:
     if ref.empty or cur.empty:
         raise ValueError("both snapshots need at least one row")
     m_ref, m_cur = int(ref.isna().sum()), int(cur.isna().sum())
-    table = [[m_ref, len(ref) - m_ref], [m_cur, len(cur) - m_cur]]
-    p = 1.0 if m_ref + m_cur == 0 else float(stats.fisher_exact(table).pvalue)
+    p = _rate_p_value(m_ref, len(ref), m_cur, len(cur))
     return MissingChange(len(ref), len(cur), m_ref, m_cur, p)
 
 
@@ -134,3 +142,70 @@ def constant_change(reference: ArrayLike, current: ArrayLike) -> ConstantChange:
     n_ref, top_ref, share_ref = _top(reference)
     n_cur, top_cur, share_cur = _top(current)
     return ConstantChange(n_ref, n_cur, top_ref, top_cur, share_ref, share_cur)
+
+
+@dataclass(frozen=True)
+class DuplicateChange:
+    """Duplicate rows in each snapshot, over ``columns``.
+
+    A duplicate is a row identical to an earlier row in the same snapshot, so
+    three identical rows count as two duplicates. ``p_value`` is Fisher's
+    exact test on the duplicate rate, as for :class:`MissingChange`.
+    """
+
+    columns: list[str]
+    n_reference: int
+    n_current: int
+    duplicates_reference: int
+    duplicates_current: int
+    p_value: float
+
+    @property
+    def rate_reference(self) -> float:
+        return self.duplicates_reference / self.n_reference
+
+    @property
+    def rate_current(self) -> float:
+        return self.duplicates_current / self.n_current
+
+    @property
+    def delta(self) -> float:
+        return self.rate_current - self.rate_reference
+
+
+def duplicate_change(
+    reference: pd.DataFrame,
+    current: pd.DataFrame,
+    *,
+    subset: Sequence[str] | None = None,
+) -> DuplicateChange:
+    """Compare the duplicate-row rate of two frames.
+
+    ``subset`` restricts the comparison to key columns (duplicate keys are often
+    the real problem even when other fields differ). By default all columns
+    present in both frames are used, so an added or removed column does not
+    make every row unique. Missing values compare equal to each other.
+    """
+    reference = reference.rename(columns=str)
+    current = current.rename(columns=str)
+    if reference.empty or current.empty:
+        raise ValueError("both snapshots need at least one row")
+    if subset is None:
+        columns = [c for c in reference.columns if c in set(current.columns)]
+    else:
+        columns = [str(c) for c in subset]
+        missing = [c for c in columns if c not in reference or c not in current]
+        if missing:
+            raise ValueError(f"subset columns not in both snapshots: {missing}")
+    if not columns:
+        raise ValueError("the snapshots have no columns in common")
+    d_ref = int(reference.duplicated(subset=columns).sum())
+    d_cur = int(current.duplicated(subset=columns).sum())
+    return DuplicateChange(
+        columns=columns,
+        n_reference=len(reference),
+        n_current=len(current),
+        duplicates_reference=d_ref,
+        duplicates_current=d_cur,
+        p_value=_rate_p_value(d_ref, len(reference), d_cur, len(current)),
+    )
