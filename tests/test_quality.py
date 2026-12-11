@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ds_radar.quality import missing_change
+from ds_radar.quality import cardinality_change, missing_change
 
 
 def test_missing_rates_and_delta() -> None:
@@ -36,3 +36,24 @@ def test_missing_markers() -> None:
 def test_empty_snapshot_raises() -> None:
     with pytest.raises(ValueError, match="at least one row"):
         missing_change([], [1])
+
+
+def test_cardinality_new_and_vanished_categories() -> None:
+    ref = ["US"] * 50 + ["CA"] * 30 + ["MX"] * 20
+    cur = ["US"] * 50 + ["CA"] * 30 + ["BR"] * 15 + ["AR"] * 5 + [None] * 10
+    res = cardinality_change(ref, cur)
+    assert (res.n_unique_reference, res.n_unique_current) == (3, 4)
+    assert res.new == ["BR", "AR"]
+    assert res.vanished == ["MX"]
+    assert res.new_share == pytest.approx(0.2)
+    assert res.ratio == pytest.approx(4 / 3)
+
+
+def test_cardinality_unchanged() -> None:
+    res = cardinality_change([1, 2, 2, 3], [3, 1, 2])
+    assert (res.new, res.vanished, res.new_share, res.ratio) == ([], [], 0.0, 1.0)
+
+
+def test_cardinality_needs_values() -> None:
+    with pytest.raises(ValueError, match="non-missing"):
+        cardinality_change([None], ["a"])

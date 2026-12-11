@@ -48,3 +48,40 @@ def missing_change(reference: ArrayLike, current: ArrayLike) -> MissingChange:
     table = [[m_ref, len(ref) - m_ref], [m_cur, len(cur) - m_cur]]
     p = 1.0 if m_ref + m_cur == 0 else float(stats.fisher_exact(table).pvalue)
     return MissingChange(len(ref), len(cur), m_ref, m_cur, p)
+
+
+@dataclass(frozen=True)
+class CardinalityChange:
+    """Distinct values in each snapshot and the categories that appeared or vanished.
+
+    ``new`` and ``vanished`` are ordered by frequency in the snapshot where
+    they occur, most frequent first. ``new_share`` is the fraction of current
+    non-missing rows that hold a category never seen in the reference.
+    """
+
+    n_unique_reference: int
+    n_unique_current: int
+    new: list[object]
+    vanished: list[object]
+    new_share: float
+
+    @property
+    def ratio(self) -> float:
+        return self.n_unique_current / self.n_unique_reference
+
+
+def cardinality_change(reference: ArrayLike, current: ArrayLike) -> CardinalityChange:
+    """Compare the distinct non-missing values of a (categorical) column."""
+    ref = pd.Series(reference).dropna().value_counts()
+    cur = pd.Series(current).dropna().value_counts()
+    if ref.empty or cur.empty:
+        raise ValueError("both snapshots need at least one non-missing value")
+    new = cur[~cur.index.isin(ref.index)]
+    vanished = ref[~ref.index.isin(cur.index)]
+    return CardinalityChange(
+        n_unique_reference=len(ref),
+        n_unique_current=len(cur),
+        new=list(new.index),
+        vanished=list(vanished.index),
+        new_share=float(new.sum() / cur.sum()),
+    )
