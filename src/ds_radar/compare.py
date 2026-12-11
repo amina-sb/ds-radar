@@ -259,7 +259,8 @@ def _compare_column(
     else:
         card = cardinality_change(ref, cur)
         status = _grade(card.new_share, t.new_share_warn, t.new_share_drift, card.p_value, t.alpha)
-        msg = f"{len(card.new)} new categories, {card.new_share:.1%} of rows{_p(card.p_value)}"
+        noun = "category" if len(card.new) == 1 else "categories"
+        msg = f"{len(card.new)} new {noun}, {card.new_share:.1%} of rows{_p(card.p_value)}"
         findings.append(Finding("new_categories", status, msg, card.new_share))
     return ColumnReport(name, kind, findings, miss, const, drift, card)
 

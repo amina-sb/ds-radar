@@ -64,6 +64,7 @@ def test_new_category_and_missing_spike() -> None:
     plan = {f.check: f for f in res.column("plan").findings}
     assert plan["new_categories"].status is Status.DRIFT
     assert plan["new_categories"].value == pytest.approx(0.08)
+    assert plan["new_categories"].message.startswith("1 new category,")
     assert res.column("plan").cardinality is not None
     assert res.column("plan").cardinality.new == ["trial"]  # type: ignore[union-attr]
     age = {f.check: f for f in res.column("age").findings}
