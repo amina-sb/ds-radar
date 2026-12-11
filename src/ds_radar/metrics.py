@@ -151,3 +151,71 @@ def ks_test(reference: ArrayLike, current: ArrayLike) -> DriftResult:
         n_current=int(y.size),
         p_value=float(res.pvalue),
     )
+
+
+def pool_sparse_bins(
+    reference: ArrayLike, current: ArrayLike, *, min_expected: float = 5.0
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Merge bins whose expected count under homogeneity is below ``min_expected``.
+
+    Expected counts are ``row_total * column_total / n`` for the 2 x k table
+    with the two samples as rows. All sparse bins go into one pooled bin,
+    appended last; it is kept even if it is still sparse, because dropping it
+    would discard observations.
+    """
+    e, a = _aligned(reference, current)
+    col = e + a
+    expected_min = col * min(e.sum(), a.sum()) / col.sum()
+    sparse = expected_min < min_expected
+    if sparse.sum() <= 1:
+        return e, a
+    keep = ~sparse
+    return (
+        np.append(e[keep], e[sparse].sum()),
+        np.append(a[keep], a[sparse].sum()),
+    )
+
+
+def chi_square_from_counts(
+    reference: ArrayLike, current: ArrayLike, *, min_expected: float = 5.0
+) -> DriftResult:
+    """Chi-square test of homogeneity for two count vectors, with Cramer's V.
+
+    Sparse bins are pooled first (:func:`pool_sparse_bins`). No continuity
+    correction is applied. If fewer than two non-empty bins remain the samples
+    cannot be told apart and the result is statistic 0, p-value 1.
+    """
+    e, a = pool_sparse_bins(reference, current, min_expected=min_expected)
+    nonempty = (e + a) > 0
+    e, a = e[nonempty], a[nonempty]
+    n = int(e.sum() + a.sum())
+    if e.size < 2:
+        chi2, p = 0.0, 1.0
+    else:
+        res = stats.chi2_contingency(np.vstack([e, a]), correction=False)
+        chi2, p = float(res.statistic), float(res.pvalue)
+    return DriftResult(
+        metric="chi_square",
+        statistic=chi2,
+        n_reference=int(e.sum()),
+        n_current=int(a.sum()),
+        p_value=p,
+        effect_size=float(np.sqrt(chi2 / n)),
+    )
+
+
+def chi_square_test(
+    reference: ArrayLike,
+    current: ArrayLike,
+    *,
+    kind: ColumnKind | str | None = None,
+    n_bins: int = 10,
+    min_expected: float = 5.0,
+) -> DriftResult:
+    """Chi-square test of homogeneity on a column's bins (categories or quantile bins).
+
+    ``effect_size`` is Cramer's V, ``sqrt(chi2 / n)`` for a 2 x k table: 0
+    when the two samples have identical proportions, 1 when no bin is shared.
+    """
+    b = bin_columns(reference, current, kind=kind, n_bins=n_bins)
+    return chi_square_from_counts(b.reference, b.current, min_expected=min_expected)

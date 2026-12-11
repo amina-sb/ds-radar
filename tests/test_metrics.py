@@ -3,9 +3,12 @@ import pytest
 from scipy import stats
 
 from ds_radar.metrics import (
+    chi_square_from_counts,
+    chi_square_test,
     js_distance,
     js_distance_from_counts,
     ks_test,
+    pool_sparse_bins,
     psi,
     psi_from_counts,
 )
@@ -142,3 +145,46 @@ def test_ks_rejects_categorical_and_empty() -> None:
         ks_test(["a", "b"], ["a"])
     with pytest.raises(ValueError, match="non-missing"):
         ks_test([1.0, 2.0], [np.nan])
+
+
+def test_chi_square_matches_scipy_without_pooling() -> None:
+    e, a = [120, 80, 50], [100, 100, 60]
+    res = chi_square_from_counts(e, a)
+    ref = stats.chi2_contingency(np.array([e, a]), correction=False)
+    assert res.statistic == pytest.approx(ref.statistic)
+    assert res.p_value == pytest.approx(ref.pvalue)
+    assert res.effect_size == pytest.approx(np.sqrt(ref.statistic / 510))
+
+
+def test_pool_sparse_bins() -> None:
+    e, a = pool_sparse_bins([100, 100, 2, 1, 0], [100, 100, 1, 0, 3])
+    np.testing.assert_array_equal(e, [100, 100, 3])
+    np.testing.assert_array_equal(a, [100, 100, 4])
+    # one sparse bin is left alone: there is nothing to merge it with
+    e, a = pool_sparse_bins([100, 100, 2], [100, 100, 1])
+    np.testing.assert_array_equal(e, [100, 100, 2])
+
+
+def test_chi_square_cramers_v_bounds() -> None:
+    same = chi_square_from_counts([30, 70], [300, 700])
+    assert same.statistic == pytest.approx(0.0)
+    assert same.effect_size == pytest.approx(0.0)
+    disjoint = chi_square_from_counts([50, 0], [0, 50])
+    assert disjoint.effect_size == pytest.approx(1.0)
+
+
+def test_chi_square_degenerate_single_bin() -> None:
+    res = chi_square_from_counts([3, 1], [2, 2])
+    assert (res.statistic, res.p_value, res.effect_size) == (0.0, 1.0, 0.0)
+
+
+def test_chi_square_on_columns() -> None:
+    rng = np.random.default_rng(6)
+    cats = np.array(["a", "b", "c", "d"])
+    ref = rng.choice(cats, 5_000, p=[0.4, 0.3, 0.2, 0.1])
+    same = chi_square_test(ref, rng.choice(cats, 5_000, p=[0.4, 0.3, 0.2, 0.1]))
+    moved = chi_square_test(ref, rng.choice(cats, 5_000, p=[0.25, 0.25, 0.25, 0.25]))
+    assert same.p_value is not None and same.p_value > 0.01
+    assert moved.p_value is not None and moved.p_value < 1e-10
+    numeric = chi_square_test(rng.normal(size=3_000), rng.normal(0.5, 1.0, 3_000))
+    assert numeric.p_value is not None and numeric.p_value < 1e-10
