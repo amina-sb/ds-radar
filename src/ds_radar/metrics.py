@@ -89,3 +89,40 @@ def psi(
         n_reference=b.n_reference,
         n_current=b.n_current,
     )
+
+
+def js_distance_from_counts(reference: ArrayLike, current: ArrayLike) -> float:
+    """Jensen-Shannon distance (base 2) of two count vectors, in ``[0, 1]``.
+
+    The square root of the Jensen-Shannon divergence, which makes it a metric.
+    It is 0 for identical distributions and 1 for distributions with disjoint
+    support. Unlike PSI it needs no smoothing: empty bins contribute nothing.
+    """
+    e, a = _aligned(reference, current)
+    p = e / e.sum()
+    q = a / a.sum()
+    m = 0.5 * (p + q)
+
+    def kl_to_m(x: NDArray[np.float64]) -> float:
+        nz = x > 0
+        return float(np.sum(x[nz] * np.log2(x[nz] / m[nz])))
+
+    divergence = 0.5 * kl_to_m(p) + 0.5 * kl_to_m(q)
+    return float(np.sqrt(min(max(divergence, 0.0), 1.0)))
+
+
+def js_distance(
+    reference: ArrayLike,
+    current: ArrayLike,
+    *,
+    kind: ColumnKind | str | None = None,
+    n_bins: int = 10,
+) -> DriftResult:
+    """Jensen-Shannon distance of a column, binned like :func:`psi`."""
+    b = bin_columns(reference, current, kind=kind, n_bins=n_bins)
+    return DriftResult(
+        metric="js_distance",
+        statistic=js_distance_from_counts(b.reference, b.current),
+        n_reference=b.n_reference,
+        n_current=b.n_current,
+    )

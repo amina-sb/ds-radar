@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from ds_radar.metrics import psi, psi_from_counts
+from ds_radar.metrics import js_distance, js_distance_from_counts, psi, psi_from_counts
 
 
 def test_psi_hand_computed() -> None:
@@ -72,3 +72,39 @@ def test_psi_on_categorical_column() -> None:
     assert res.p_value is None
     assert (res.n_reference, res.n_current) == (100, 100)
     assert res.statistic > 0.25
+
+
+def test_js_distance_hand_computed() -> None:
+    # p = (1, 0), q = (1/2, 1/2): m = (3/4, 1/4), JSD = H(m) - (H(p) + H(q)) / 2
+    h_m = -(0.75 * np.log2(0.75) + 0.25 * np.log2(0.25))
+    expected = np.sqrt(h_m - 0.5)
+    assert js_distance_from_counts([10, 0], [5, 5]) == pytest.approx(expected, rel=1e-12)
+
+
+def test_js_distance_bounds() -> None:
+    assert js_distance_from_counts([3, 7], [30, 70]) == pytest.approx(0.0, abs=1e-12)
+    assert js_distance_from_counts([5, 0, 0], [0, 2, 9]) == pytest.approx(1.0)
+
+
+def test_js_distance_is_symmetric_and_matches_scipy() -> None:
+    from scipy.spatial.distance import jensenshannon
+
+    rng = np.random.default_rng(2)
+    for _ in range(20):
+        e = rng.integers(0, 50, size=8)
+        a = rng.integers(0, 50, size=8)
+        e[0] += 1
+        a[0] += 1
+        d = js_distance_from_counts(e, a)
+        assert d == pytest.approx(js_distance_from_counts(a, e), abs=1e-12)
+        assert d == pytest.approx(jensenshannon(e, a, base=2), abs=1e-12)
+
+
+def test_js_distance_on_columns() -> None:
+    rng = np.random.default_rng(3)
+    ref = rng.normal(size=10_000)
+    same = js_distance(ref, rng.normal(size=10_000))
+    shifted = js_distance(ref, rng.normal(1.0, 1.0, 10_000))
+    assert same.metric == "js_distance"
+    assert same.statistic < 0.05 < 0.2 < shifted.statistic < 1.0
+    assert js_distance(["a", "b"], ["c", "d"]).statistic == pytest.approx(1.0)
