@@ -14,12 +14,12 @@ Status legend: `[x]` done, `[ ]` planned.
 - [x] Chi-square test of homogeneity with sparse-category pooling
 - [x] Jensen-Shannon distance
 
-## Stage 2 - Schema and quality
+## Stage 2 - Schema and quality (done)
 
 - [x] Schema diff: added / removed columns, dtype changes
 - [x] Missing-value rate change per column
 - [x] Cardinality change and new / vanished categories
-- [ ] Constant-column and duplicate-row checks
+- [x] Constant-column and duplicate-row checks
 
 ## Stage 3 - Column profile and comparison
 

@@ -193,6 +193,36 @@ encoder or one-hot encoder maps all of these rows to an "unknown" bucket, so
 this is closer to the actual impact than the count of new categories - one new
 category holding 20% of rows is worse than fifty that hold 0.1% between them.
 
+### Constant columns
+
+A column that varied in the reference and holds one value now is reported on
+its own (`became_constant`), even though PSI would also flag it. The two have
+different causes: drift is usually the population changing, while a column
+that collapsed to one value is almost always a pipeline fault - a default
+filled in upstream, a join that stopped matching, a feature computed from a
+stale constant - and the report should say so directly. The share of the most
+frequent value is reported as well, because "99.5% zeros" is the same fault
+with a few stragglers and would not trip an exact `n_unique == 1` test. A
+column with no non-missing values counts as constant; the missing-rate check
+reports why.
+
+### Duplicate rows
+
+A duplicate is a row equal to an earlier row of the same snapshot
+(`DataFrame.duplicated(keep="first")`), so `k` identical rows count as `k - 1`
+duplicates: that is the number of rows a deduplication would remove. Missing
+values compare equal, which is what a double-loaded batch with empty fields
+looks like.
+
+By default the comparison uses the columns both snapshots share. Using all
+columns of each frame would make a newly added column (a load timestamp, say)
+turn every duplicate into a unique row and hide the problem. Passing key
+columns as `subset` catches duplicate keys whose other fields differ, which is
+often the more serious fault (two versions of the same order).
+
+The rate change is tested with Fisher's exact test for the same reason as the
+missing rate: the reference usually has zero duplicates.
+
 ## 9. Known limitations
 
 - All metrics are univariate. A change in the joint distribution with stable
