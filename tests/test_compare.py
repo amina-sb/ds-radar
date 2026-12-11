@@ -1,0 +1,136 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from ds_radar.compare import Status, Thresholds, compare, worst
+
+
+def _frame(rng: np.random.Generator, n: int, shift: float = 0.0) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "age": rng.normal(40 + shift, 10, n),
+            "plan": rng.choice(["free", "pro", "team"], n, p=[0.7, 0.25, 0.05]),
+        }
+    )
+
+
+def test_identical_distributions_are_ok() -> None:
+    rng = np.random.default_rng(0)
+    res = compare(_frame(rng, 5_000), _frame(rng, 5_000))
+    assert res.status is Status.OK
+    assert res.flagged() == []
+    assert [f.check for f in res.column("age").findings] == ["missing", "psi", "ks"]
+    assert [f.check for f in res.column("plan").findings] == ["missing", "psi", "new_categories"]
+
+
+def test_mean_shift_is_drift_on_psi_and_ks() -> None:
+    rng = np.random.default_rng(1)
+    res = compare(_frame(rng, 5_000), _frame(rng, 5_000, shift=6.0))  # 0.6 sd
+    age = res.column("age")
+    assert age.status is Status.DRIFT
+    statuses = {f.check: f.status for f in age.findings}
+    assert statuses["psi"] is Status.DRIFT and statuses["ks"] is Status.DRIFT
+    assert res.flagged() == ["age"]
+    assert res.status is Status.DRIFT
+
+
+def test_small_snapshots_do_not_raise_false_alarms() -> None:
+    # with 100 rows per snapshot the null expectation of PSI is 9 * (2 / 100) = 0.18,
+    # above the warn level, so ungated PSI would warn on most identical columns
+    rng = np.random.default_rng(2)
+    flagged = 0
+    for _ in range(50):
+        res = compare(_frame(rng, 100), _frame(rng, 100))
+        flagged += res.column("age").status is not Status.OK
+    assert flagged <= 3
+
+
+def test_gating_can_be_switched_off_with_alpha_close_to_one() -> None:
+    rng = np.random.default_rng(3)
+    ref, cur = _frame(rng, 100), _frame(rng, 100, shift=1.5)
+    loose = compare(ref, cur, thresholds=Thresholds(alpha=0.999_999))
+    strict = compare(ref, cur)
+    assert loose.column("age").drift["psi"].statistic > 0.1
+    assert loose.column("age").status.rank >= strict.column("age").status.rank
+
+
+def test_new_category_and_missing_spike() -> None:
+    rng = np.random.default_rng(4)
+    ref = _frame(rng, 5_000)
+    cur = _frame(rng, 5_000)
+    cur.loc[:399, "plan"] = "trial"  # 8% of rows in a category never seen before
+    cur.loc[1000:1299, "age"] = np.nan  # 6 percentage points more missing
+    res = compare(ref, cur)
+    plan = {f.check: f for f in res.column("plan").findings}
+    assert plan["new_categories"].status is Status.DRIFT
+    assert plan["new_categories"].value == pytest.approx(0.08)
+    assert res.column("plan").cardinality is not None
+    assert res.column("plan").cardinality.new == ["trial"]  # type: ignore[union-attr]
+    age = {f.check: f for f in res.column("age").findings}
+    assert age["missing"].status is Status.WARN
+    assert age["missing"].value == pytest.approx(0.06)
+
+
+def test_column_that_became_constant() -> None:
+    rng = np.random.default_rng(5)
+    ref, cur = _frame(rng, 1_000), _frame(rng, 1_000)
+    cur["plan"] = "free"
+    report = compare(ref, cur).column("plan")
+    assert report.status is Status.DRIFT
+    assert "constant" in [f.check for f in report.findings]
+
+
+def test_all_missing_column_is_reported_without_drift_metrics() -> None:
+    rng = np.random.default_rng(6)
+    ref, cur = _frame(rng, 1_000), _frame(rng, 1_000)
+    cur["age"] = np.nan
+    report = compare(ref, cur).column("age")
+    assert report.drift == {}
+    assert {f.check: f.status for f in report.findings} == {
+        "missing": Status.DRIFT,
+        "constant": Status.DRIFT,
+    }
+
+
+def test_schema_changes_are_table_findings() -> None:
+    rng = np.random.default_rng(7)
+    ref = _frame(rng, 500).assign(score=1.0, zip=10_001)
+    cur = _frame(rng, 500).assign(region="east", zip="10001")
+    res = compare(ref, cur)
+    table = {f.check: f.status for f in res.table_findings}
+    assert table["removed_column"] is Status.DRIFT
+    assert table["added_column"] is Status.WARN
+    assert table["dtype_change"] is Status.DRIFT
+    assert res.column("zip").drift == {}  # numeric -> string: not comparable
+    assert res.status is Status.DRIFT
+
+
+def test_duplicate_spike_is_a_table_finding() -> None:
+    rng = np.random.default_rng(8)
+    ref = _frame(rng, 2_000)
+    cur = _frame(rng, 2_000)
+    cur = pd.concat([cur, cur.head(100)], ignore_index=True)
+    dup = next(f for f in compare(ref, cur).table_findings if f.check == "duplicates")
+    assert dup.status is Status.DRIFT
+    assert dup.value == pytest.approx(100 / 2_100)
+
+
+def test_integer_column_that_gained_missing_values_is_still_compared() -> None:
+    ref = pd.DataFrame({"n": np.arange(1_000) % 7})
+    cur = pd.DataFrame({"n": np.where(np.arange(1_000) < 950, np.arange(1_000) % 7, np.nan)})
+    res = compare(ref, cur)
+    assert {f.check: f.status for f in res.table_findings}["dtype_change"] is Status.WARN
+    assert "psi" in res.column("n").drift
+
+
+def test_thresholds_are_validated() -> None:
+    with pytest.raises(ValueError, match="psi_warn"):
+        Thresholds(psi_warn=0.3, psi_drift=0.2)
+    with pytest.raises(ValueError, match="alpha"):
+        Thresholds(alpha=0.0)
+
+
+def test_worst_status() -> None:
+    assert worst([]) is Status.OK
+    assert worst([Status.WARN, Status.OK]) is Status.WARN
+    assert worst([Status.WARN, Status.DRIFT, Status.OK]) is Status.DRIFT

@@ -1,0 +1,242 @@
+"""Compare two snapshots of a table and grade every finding.
+
+:func:`compare` runs the schema diff, the table-level duplicate check and, for
+each column the snapshots share, the drift metrics and quality checks of
+:mod:`ds_radar.metrics` and :mod:`ds_radar.quality`. Each check becomes a
+:class:`Finding` graded ``ok``, ``warn`` or ``drift``; a column's status is its
+worst finding and the comparison's status is the worst overall.
+
+A size-type check (PSI, KS statistic, a rate change) is only graded above
+``ok`` when its test is also significant at ``alpha``. Effect-size thresholds
+alone fire on noise in small snapshots, and p-values alone fire on negligible
+changes in large ones.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+
+import pandas as pd
+
+from ds_radar.binning import ColumnKind, infer_kind
+from ds_radar.metrics import DriftResult, chi_square_test, ks_test, psi
+from ds_radar.quality import (
+    CardinalityChange,
+    ConstantChange,
+    DuplicateChange,
+    MissingChange,
+    cardinality_change,
+    constant_change,
+    duplicate_change,
+    missing_change,
+)
+from ds_radar.schema import SchemaDiff, schema_diff
+
+
+class Status(str, Enum):
+    OK = "ok"
+    WARN = "warn"
+    DRIFT = "drift"
+
+    @property
+    def rank(self) -> int:
+        return _RANK[self]
+
+
+_RANK = {Status.OK: 0, Status.WARN: 1, Status.DRIFT: 2}
+
+
+def worst(statuses: list[Status]) -> Status:
+    return max(statuses, key=lambda s: s.rank, default=Status.OK)
+
+
+@dataclass(frozen=True)
+class Thresholds:
+    """Warn and drift levels for each graded check.
+
+    The PSI levels are the usual 0.1 / 0.25. The KS levels are the KS
+    statistics that a shift of the mean of a normal column produces at those
+    PSI levels (see docs/design.md), so both metrics grade a location shift
+    alike. Rate thresholds are absolute changes: 0.02 is two percentage points.
+    """
+
+    psi_warn: float = 0.1
+    psi_drift: float = 0.25
+    ks_warn: float = 0.125
+    ks_drift: float = 0.2
+    missing_warn: float = 0.02
+    missing_drift: float = 0.10
+    new_share_warn: float = 0.01
+    new_share_drift: float = 0.05
+    duplicate_warn: float = 0.001
+    duplicate_drift: float = 0.01
+    alpha: float = 0.01
+    n_bins: int = 10
+
+    def __post_init__(self) -> None:
+        pairs = [
+            ("psi", self.psi_warn, self.psi_drift),
+            ("ks", self.ks_warn, self.ks_drift),
+            ("missing", self.missing_warn, self.missing_drift),
+            ("new_share", self.new_share_warn, self.new_share_drift),
+            ("duplicate", self.duplicate_warn, self.duplicate_drift),
+        ]
+        for name, warn, drift in pairs:
+            if not 0 <= warn <= drift:
+                raise ValueError(f"need 0 <= {name}_warn <= {name}_drift, got {warn}, {drift}")
+        if not 0 < self.alpha < 1:
+            raise ValueError("alpha must be in (0, 1)")
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One graded check. ``value`` is the number the thresholds were applied to."""
+
+    check: str
+    status: Status
+    message: str
+    value: float | None = None
+
+
+def _grade(value: float, warn: float, drift: float, p_value: float | None, alpha: float) -> Status:
+    if p_value is not None and p_value >= alpha:
+        return Status.OK
+    if value >= drift:
+        return Status.DRIFT
+    if value >= warn:
+        return Status.WARN
+    return Status.OK
+
+
+def _p(p_value: float | None) -> str:
+    if p_value is None:
+        return ""
+    return ", p<0.001" if p_value < 0.001 else f", p={p_value:.3f}"
+
+
+@dataclass(frozen=True)
+class ColumnReport:
+    """Everything computed for one column present in both snapshots.
+
+    ``drift`` maps metric name to result and is empty when the column could not
+    be compared (no non-missing values in a snapshot, or its kind changed).
+    """
+
+    column: str
+    kind: ColumnKind
+    findings: list[Finding]
+    missing: MissingChange
+    constant: ConstantChange
+    drift: dict[str, DriftResult] = field(default_factory=dict)
+    cardinality: CardinalityChange | None = None
+
+    @property
+    def status(self) -> Status:
+        return worst([f.status for f in self.findings])
+
+
+@dataclass(frozen=True)
+class Comparison:
+    schema: SchemaDiff
+    duplicates: DuplicateChange
+    columns: list[ColumnReport]
+    table_findings: list[Finding]
+    thresholds: Thresholds
+
+    @property
+    def status(self) -> Status:
+        return worst([f.status for f in self.table_findings] + [c.status for c in self.columns])
+
+    def column(self, name: str) -> ColumnReport:
+        for c in self.columns:
+            if c.column == name:
+                return c
+        raise KeyError(name)
+
+    def flagged(self, at_least: Status = Status.WARN) -> list[str]:
+        """Names of the columns whose status is ``at_least`` or worse."""
+        return [c.column for c in self.columns if c.status.rank >= at_least.rank]
+
+
+def _schema_findings(diff: SchemaDiff) -> list[Finding]:
+    out = [
+        Finding("removed_column", Status.DRIFT, f"column {c!r} was removed") for c in diff.removed
+    ]
+    out += [Finding("added_column", Status.WARN, f"column {c!r} was added") for c in diff.added]
+    for ch in diff.dtype_changes:
+        status = Status.DRIFT if ch.kind_changed else Status.WARN
+        msg = f"column {ch.column!r} changed type {ch.reference} -> {ch.current}"
+        out.append(Finding("dtype_change", status, msg))
+    return out
+
+
+def _duplicate_finding(d: DuplicateChange, t: Thresholds) -> Finding:
+    status = _grade(d.delta, t.duplicate_warn, t.duplicate_drift, d.p_value, t.alpha)
+    msg = f"duplicate rows {d.rate_reference:.2%} -> {d.rate_current:.2%}{_p(d.p_value)}"
+    return Finding("duplicates", status, msg, d.delta)
+
+
+def _compare_column(
+    name: str, ref: pd.Series, cur: pd.Series, kind_changed: bool, t: Thresholds
+) -> ColumnReport:
+    kind = infer_kind(ref)
+    miss = missing_change(ref, cur)
+    const = constant_change(ref, cur)
+    findings = [
+        Finding(
+            "missing",
+            _grade(miss.delta, t.missing_warn, t.missing_drift, miss.p_value, t.alpha),
+            f"missing {miss.rate_reference:.1%} -> {miss.rate_current:.1%}{_p(miss.p_value)}",
+            miss.delta,
+        )
+    ]
+    if const.became_constant:
+        msg = f"column became constant ({const.top_value_current!r})"
+        findings.append(Finding("constant", Status.DRIFT, msg))
+
+    comparable = not kind_changed and const.n_unique_reference > 0 and const.n_unique_current > 0
+    if not comparable:
+        return ColumnReport(name, kind, findings, miss, const)
+
+    drift: dict[str, DriftResult] = {}
+    drift["psi"] = psi(ref, cur, kind=kind, n_bins=t.n_bins)
+    drift["chi_square"] = chi_square_test(ref, cur, kind=kind, n_bins=t.n_bins)
+    chi_p = drift["chi_square"].p_value
+    value = drift["psi"].statistic
+    status = _grade(value, t.psi_warn, t.psi_drift, chi_p, t.alpha)
+    findings.append(Finding("psi", status, f"PSI {value:.3f}{_p(chi_p)}", value))
+
+    card = None
+    if kind is ColumnKind.NUMERIC:
+        ks = drift["ks"] = ks_test(ref, cur)
+        status = _grade(ks.statistic, t.ks_warn, t.ks_drift, ks.p_value, t.alpha)
+        findings.append(
+            Finding("ks", status, f"KS {ks.statistic:.3f}{_p(ks.p_value)}", ks.statistic)
+        )
+    else:
+        card = cardinality_change(ref, cur)
+        status = _grade(card.new_share, t.new_share_warn, t.new_share_drift, card.p_value, t.alpha)
+        msg = f"{len(card.new)} new categories, {card.new_share:.1%} of rows{_p(card.p_value)}"
+        findings.append(Finding("new_categories", status, msg, card.new_share))
+    return ColumnReport(name, kind, findings, miss, const, drift, card)
+
+
+def compare(
+    reference: pd.DataFrame,
+    current: pd.DataFrame,
+    *,
+    thresholds: Thresholds | None = None,
+) -> Comparison:
+    """Compare a reference and a current snapshot of the same table."""
+    t = Thresholds() if thresholds is None else thresholds
+    reference = reference.rename(columns=str)
+    current = current.rename(columns=str)
+    diff = schema_diff(reference, current)
+    kind_changed = {ch.column for ch in diff.dtype_changes if ch.kind_changed}
+    dups = duplicate_change(reference, current)
+    columns = [
+        _compare_column(c, reference[c], current[c], c in kind_changed, t) for c in diff.common
+    ]
+    table = _schema_findings(diff) + [_duplicate_finding(dups, t)]
+    return Comparison(diff, dups, columns, table, t)
