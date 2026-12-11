@@ -5,14 +5,14 @@ answers: *did anything change that should stop this pipeline?*
 
 Status legend: `[x]` done, `[ ]` planned.
 
-## Stage 1 - Drift metrics
+## Stage 1 - Drift metrics (done)
 
-- [ ] Shared binning: reference-quantile bins for numeric columns, frequency
+- [x] Shared binning: reference-quantile bins for numeric columns, frequency
       tables for categorical columns (with unseen categories)
-- [ ] Population stability index (PSI)
-- [ ] Two-sample Kolmogorov-Smirnov test
-- [ ] Chi-square test of homogeneity with sparse-category pooling
-- [ ] Jensen-Shannon distance
+- [x] Population stability index (PSI)
+- [x] Two-sample Kolmogorov-Smirnov test
+- [x] Chi-square test of homogeneity with sparse-category pooling
+- [x] Jensen-Shannon distance
 
 ## Stage 2 - Schema and quality
 
