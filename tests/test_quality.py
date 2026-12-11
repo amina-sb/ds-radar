@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ds_radar.quality import cardinality_change, missing_change
+from ds_radar.quality import cardinality_change, constant_change, missing_change
 
 
 def test_missing_rates_and_delta() -> None:
@@ -57,3 +57,36 @@ def test_cardinality_unchanged() -> None:
 def test_cardinality_needs_values() -> None:
     with pytest.raises(ValueError, match="non-missing"):
         cardinality_change([None], ["a"])
+
+
+def test_column_that_collapsed_to_one_value() -> None:
+    ref = ["a"] * 60 + ["b"] * 40
+    cur = ["a"] * 95 + [None] * 5
+    res = constant_change(ref, cur)
+    assert (res.n_unique_reference, res.n_unique_current) == (2, 1)
+    assert (res.top_value_reference, res.top_share_reference) == ("a", pytest.approx(0.6))
+    assert (res.top_value_current, res.top_share_current) == ("a", 1.0)
+    assert res.became_constant
+
+
+def test_constant_in_both_snapshots_is_not_a_change() -> None:
+    res = constant_change([0.0, 0.0, np.nan], [0.0] * 5)
+    assert res.constant_reference and res.constant_current
+    assert not res.became_constant
+
+
+def test_nearly_constant_column_reports_top_share() -> None:
+    rng = np.random.default_rng(0)
+    cur = np.where(rng.random(1_000) < 0.99, 0.0, rng.normal(size=1_000))
+    res = constant_change(rng.normal(size=1_000), cur)
+    assert not res.became_constant
+    assert res.top_value_current == 0.0
+    assert res.top_share_current > 0.98
+
+
+def test_all_missing_snapshot_counts_as_constant() -> None:
+    res = constant_change([1, 2, 3], [None, None])
+    assert res.n_unique_current == 0
+    assert res.top_value_current is None
+    assert np.isnan(res.top_share_current)
+    assert res.became_constant

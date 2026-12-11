@@ -85,3 +85,52 @@ def cardinality_change(reference: ArrayLike, current: ArrayLike) -> CardinalityC
         vanished=list(vanished.index),
         new_share=float(new.sum() / cur.sum()),
     )
+
+
+@dataclass(frozen=True)
+class ConstantChange:
+    """Distinct values and the most frequent value's share in each snapshot.
+
+    ``top_share_*`` is the share of non-missing rows that hold the most
+    frequent value; it is ``nan`` when a snapshot has no non-missing values.
+    A column with no non-missing values counts as constant.
+    """
+
+    n_unique_reference: int
+    n_unique_current: int
+    top_value_reference: object
+    top_value_current: object
+    top_share_reference: float
+    top_share_current: float
+
+    @property
+    def constant_reference(self) -> bool:
+        return self.n_unique_reference <= 1
+
+    @property
+    def constant_current(self) -> bool:
+        return self.n_unique_current <= 1
+
+    @property
+    def became_constant(self) -> bool:
+        """The column varied in the reference and holds at most one value now."""
+        return self.constant_current and not self.constant_reference
+
+
+def _top(values: ArrayLike) -> tuple[int, object, float]:
+    counts = pd.Series(values).dropna().value_counts()
+    if counts.empty:
+        return 0, None, float("nan")
+    return len(counts), counts.index[0], float(counts.iloc[0] / counts.sum())
+
+
+def constant_change(reference: ArrayLike, current: ArrayLike) -> ConstantChange:
+    """Check whether a column collapsed to a single value.
+
+    Works for any column kind. A feature that used to vary and is now constant
+    is usually a pipeline fault (a default filled in upstream, a join that
+    stopped matching) rather than a change in the population.
+    """
+    n_ref, top_ref, share_ref = _top(reference)
+    n_cur, top_cur, share_cur = _top(current)
+    return ConstantChange(n_ref, n_cur, top_ref, top_cur, share_ref, share_cur)
