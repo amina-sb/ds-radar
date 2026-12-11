@@ -120,7 +120,8 @@ class ColumnReport:
     """Everything computed for one column present in both snapshots.
 
     ``drift`` maps metric name to result and is empty when the column could not
-    be compared (no non-missing values in a snapshot, or its kind changed).
+    be compared (no non-missing values in a snapshot, or its kind changed) or
+    was skipped; ``skipped`` then says why distribution checks were not run.
     """
 
     column: str
@@ -130,6 +131,7 @@ class ColumnReport:
     constant: ConstantChange
     drift: dict[str, DriftResult] = field(default_factory=dict)
     cardinality: CardinalityChange | None = None
+    skipped: str | None = None
 
     @property
     def status(self) -> Status:
@@ -177,6 +179,33 @@ def _duplicate_finding(d: DuplicateChange, t: Thresholds) -> Finding:
     return Finding("duplicates", status, msg, d.delta)
 
 
+# A categorical column is treated as an identifier when at least this share of its
+# reference values is distinct and it has at least ID_MIN_UNIQUE of them.
+ID_UNIQUE_RATIO = 0.95
+ID_MIN_UNIQUE = 50
+
+
+def _skip_reason(ref: pd.Series, kind: ColumnKind) -> str | None:
+    """Why the distribution of this column should not be compared, if it should not.
+
+    Timestamps move forward between snapshots by construction, and identifiers
+    are new in every batch, so both would always be graded as drift.
+    """
+    dtype = ref.dtype
+    if (
+        pd.api.types.is_datetime64_any_dtype(dtype)
+        or pd.api.types.is_timedelta64_dtype(dtype)
+        or isinstance(dtype, pd.PeriodDtype)
+    ):
+        return "datetime column"
+    if kind is ColumnKind.CATEGORICAL:
+        values = ref.dropna()
+        n_unique = values.nunique()
+        if n_unique >= ID_MIN_UNIQUE and n_unique >= ID_UNIQUE_RATIO * len(values):
+            return f"identifier-like: {n_unique / len(values):.0%} of reference values are distinct"
+    return None
+
+
 def _compare_column(
     name: str, ref: pd.Series, cur: pd.Series, kind_changed: bool, t: Thresholds
 ) -> ColumnReport:
@@ -195,6 +224,9 @@ def _compare_column(
         msg = f"column became constant ({const.top_value_current!r})"
         findings.append(Finding("constant", Status.DRIFT, msg))
 
+    skipped = _skip_reason(ref, kind)
+    if skipped is not None:
+        return ColumnReport(name, kind, findings, miss, const, skipped=skipped)
     comparable = not kind_changed and const.n_unique_reference > 0 and const.n_unique_current > 0
     if not comparable:
         return ColumnReport(name, kind, findings, miss, const)

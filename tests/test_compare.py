@@ -134,3 +134,40 @@ def test_worst_status() -> None:
     assert worst([]) is Status.OK
     assert worst([Status.WARN, Status.OK]) is Status.WARN
     assert worst([Status.WARN, Status.DRIFT, Status.OK]) is Status.DRIFT
+
+
+def _orders(start: str, first_id: int, n: int, rng: np.random.Generator) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "order_id": [f"ord-{first_id + i:07d}" for i in range(n)],
+            "created_at": pd.date_range(start, periods=n, freq="min"),
+            "amount": rng.lognormal(3, 1, n),
+        }
+    )
+
+
+def test_identifier_and_timestamp_columns_skip_distribution_checks() -> None:
+    rng = np.random.default_rng(9)
+    res = compare(_orders("2026-01-01", 0, 3_000, rng), _orders("2026-02-01", 3_000, 3_000, rng))
+    assert res.status is Status.OK
+    order_id, created_at = res.column("order_id"), res.column("created_at")
+    assert order_id.skipped is not None and order_id.skipped.startswith("identifier-like")
+    assert created_at.skipped == "datetime column"
+    assert order_id.drift == {} and created_at.drift == {}
+    assert res.column("amount").skipped is None
+
+
+def test_skipped_columns_still_get_quality_checks() -> None:
+    rng = np.random.default_rng(10)
+    ref = _orders("2026-01-01", 0, 1_000, rng)
+    cur = _orders("2026-02-01", 1_000, 1_000, rng)
+    cur["order_id"] = "ord-0000000"  # a default filled in upstream
+    cur.loc[:199, "created_at"] = pd.NaT
+    res = compare(ref, cur)
+    assert "constant" in [f.check for f in res.column("order_id").findings]
+    assert res.column("created_at").status is Status.DRIFT
+
+
+def test_small_categorical_column_is_not_mistaken_for_an_identifier() -> None:
+    ref = pd.DataFrame({"city": [f"c{i}" for i in range(30)]})
+    assert compare(ref, ref).column("city").skipped is None
