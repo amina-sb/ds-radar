@@ -351,13 +351,45 @@ known keys keeps working.
 
 ### Text and Markdown
 
-Both list the columns worst status first and keep the input order within a
+All renderers list the columns worst status first and keep the input order within a
 status (a stable sort), so the top of the output is what needs attention and
 two reports of the same table line up. The text form shows only problems by
 default: on a 200-column table the useful output is the five lines that are
 not `ok`. The Markdown table has fixed PSI, KS and missing-rate columns and
 puts only the other flagged messages (new categories, constant column) in the
 notes; the full list of flagged findings follows per column.
+
+### HTML
+
+`render.to_html` is the report a person reads after a gate fails. It is one
+file with inline CSS and no JavaScript or external resources: CI systems
+store it as an artifact and serve it with a strict content-security policy,
+mail clients strip scripts, and a page that fetches a charting library from a
+CDN breaks offline and leaks that a report was opened. Without scripts,
+interaction is limited to `<details>` sections (flagged columns open, `ok`
+columns collapsed) and SVG `<title>` tooltips, which is enough for a static
+report.
+
+Each compared column gets paired horizontal bars of the reference and current
+share of rows per bin. The bins are the ones PSI and the chi-square test were
+computed on (`ColumnReport.bins`), so the chart shows exactly what was
+measured; `compare` keeps them instead of letting each metric bin the column
+again. For numeric columns these are reference-quantile bins, so the reference
+bars are close to flat and a shift reads as current bars that lean to one end.
+Horizontal bars because category labels are long and bins are ordered top to
+bottom. Bars are scaled to the largest share shown, with no logarithmic axis:
+the question is "which bins moved", and a log axis would exaggerate tiny bins
+that PSI's smoothing already handles.
+
+A categorical chart shows at most 15 bins, the categories with the largest
+share in either snapshot, in the binning order (reference frequency, then new
+categories); the rest are summarised as one line with their combined shares.
+Picking by the larger of the two shares keeps a new category that took 5% of
+rows on the chart even though its reference share is 0. The exact counts of
+every bin are in a collapsed table under the chart, so nothing depends on
+reading bar lengths or on colour. Status colours always sit behind the status
+word, and the reference/current colours are a blue/orange pair that stays
+distinguishable under common colour-vision deficiencies.
 
 ### Exit status
 

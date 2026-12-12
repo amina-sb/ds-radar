@@ -110,14 +110,18 @@ section 9.
 ```bash
 ds-radar train.csv today.csv                     # text summary, exit 1 on drift
 ds-radar train.parquet today.parquet -o report.md
+ds-radar train.csv today.csv -o report.html --title "Nightly customers"
 ds-radar train.csv today.csv -f json --fail-on warn --dates created_at
 ```
 
 The exit status is 0 when the overall status is below `--fail-on` (`drift` by
 default; `warn` or `never` also work), 1 when it is at or above it, and 2 on
 bad arguments or unreadable input, so the command can gate a pipeline step.
-Reports are `text` (only the problems, `-v` for every column), `markdown` or
-`json`; the format follows the `--output` extension unless `-f` is given.
+Reports are `text` (only the problems, `-v` for every column), `markdown`,
+`html` or `json`; the format follows the `--output` extension unless `-f` is
+given. The HTML report is a single file with no scripts or external
+resources, so it can be kept as a CI artifact; it adds a chart of the
+reference and current share of rows per bin for every compared column.
 Parquet input needs `pip install "ds-radar[parquet]"`.
 
 Settings that belong to a pipeline go in a JSON file passed with `--config`:
@@ -137,7 +141,8 @@ Settings that belong to a pipeline go in a JSON file passed with `--config`:
 
 Command-line `--ignore`, `--dates`, `--categorical` and `--numeric` add to the
 file; `--keys` and `--alpha` replace it. From Python, the same reports come
-from `ds_radar.render.to_text` / `to_markdown` and `ds_radar.report.to_json`.
+from `ds_radar.render.to_text` / `to_markdown` / `to_html` and
+`ds_radar.report.to_json`.
 
 ## License
 
