@@ -1,0 +1,163 @@
+"""Plain-data form of a :class:`~ds_radar.compare.Comparison`.
+
+:func:`to_dict` turns a comparison into nested dicts and lists of JSON types
+only, so it can be written with :func:`json.dumps`, stored next to a pipeline
+run and diffed between runs. The layout is versioned by ``schema_version``;
+fields are only added within a version, never renamed or removed.
+
+Numbers that are undefined (``nan``, e.g. the top-value share of an all-missing
+column) become ``null``, as JSON has no NaN. Category values keep their JSON
+type when they have one and are otherwise written with ``str``.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import math
+from dataclasses import asdict
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from ds_radar.compare import ColumnReport, Comparison, Finding, Status
+from ds_radar.quality import CardinalityChange, DuplicateChange, MissingChange
+
+SCHEMA_VERSION = 1
+
+# Lists of new / vanished categories are cut to this many values; the counts
+# are always complete. A free-text column can produce one new category per row.
+MAX_LISTED_VALUES = 50
+
+
+def _scalar(value: object) -> Any:
+    if isinstance(value, np.generic):
+        value = value.item()
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if value is pd.NaT or value is pd.NA:  # NaT is a datetime subclass
+        return None
+    if isinstance(value, (pd.Timestamp, dt.date, dt.datetime)):
+        return value.isoformat()
+    return str(value)
+
+
+def _values(values: list[object], limit: int) -> list[Any]:
+    return [_scalar(v) for v in values[:limit]]
+
+
+def _finding(f: Finding) -> dict[str, Any]:
+    return {
+        "check": f.check,
+        "status": f.status.value,
+        "message": f.message,
+        "value": _scalar(f.value),
+    }
+
+
+def _missing(m: MissingChange) -> dict[str, Any]:
+    return {
+        "rate_reference": m.rate_reference,
+        "rate_current": m.rate_current,
+        "delta": m.delta,
+        "missing_reference": m.missing_reference,
+        "missing_current": m.missing_current,
+        "p_value": m.p_value,
+    }
+
+
+def _cardinality(c: CardinalityChange, limit: int) -> dict[str, Any]:
+    return {
+        "n_unique_reference": c.n_unique_reference,
+        "n_unique_current": c.n_unique_current,
+        "n_new": len(c.new),
+        "n_vanished": len(c.vanished),
+        "new": _values(c.new, limit),
+        "vanished": _values(c.vanished, limit),
+        "new_share": c.new_share,
+        "p_value": c.p_value,
+    }
+
+
+def _duplicates(d: DuplicateChange) -> dict[str, Any]:
+    return {
+        "columns": list(d.columns),
+        "n_reference": d.n_reference,
+        "n_current": d.n_current,
+        "duplicates_reference": d.duplicates_reference,
+        "duplicates_current": d.duplicates_current,
+        "rate_reference": d.rate_reference,
+        "rate_current": d.rate_current,
+        "p_value": d.p_value,
+    }
+
+
+def _column(c: ColumnReport, limit: int) -> dict[str, Any]:
+    const = c.constant
+    return {
+        "column": c.column,
+        "kind": c.kind.value,
+        "status": c.status.value,
+        "skipped": c.skipped,
+        "n_reference": c.missing.n_reference,
+        "n_current": c.missing.n_current,
+        "findings": [_finding(f) for f in c.findings],
+        "missing": _missing(c.missing),
+        "constant": {
+            "n_unique_reference": const.n_unique_reference,
+            "n_unique_current": const.n_unique_current,
+            "top_value_reference": _scalar(const.top_value_reference),
+            "top_value_current": _scalar(const.top_value_current),
+            "top_share_reference": _scalar(const.top_share_reference),
+            "top_share_current": _scalar(const.top_share_current),
+        },
+        "drift": {
+            name: {k: _scalar(v) for k, v in asdict(r).items()} for name, r in c.drift.items()
+        },
+        "cardinality": None if c.cardinality is None else _cardinality(c.cardinality, limit),
+    }
+
+
+def to_dict(comparison: Comparison, *, max_values: int = MAX_LISTED_VALUES) -> dict[str, Any]:
+    """Everything in ``comparison`` as JSON-compatible dicts and lists.
+
+    ``max_values`` caps the new / vanished category lists of each column;
+    ``n_new`` and ``n_vanished`` give the full counts.
+    """
+    from ds_radar import __version__
+
+    if max_values < 0:
+        raise ValueError("max_values must be non-negative")
+    counts = {s.value: 0 for s in Status}
+    for c in comparison.columns:
+        counts[c.status.value] += 1
+    schema = comparison.schema
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "ds_radar_version": __version__,
+        "status": comparison.status.value,
+        "summary": {
+            "columns_compared": len(comparison.columns),
+            "columns_skipped": sum(c.skipped is not None for c in comparison.columns),
+            "columns_by_status": counts,
+            "flagged": comparison.flagged(),
+        },
+        "schema": {
+            "added": list(schema.added),
+            "removed": list(schema.removed),
+            "dtype_changes": [asdict(ch) for ch in schema.dtype_changes],
+        },
+        "duplicates": _duplicates(comparison.duplicates),
+        "table_findings": [_finding(f) for f in comparison.table_findings],
+        "columns": [_column(c, max_values) for c in comparison.columns],
+        "ignored": list(comparison.ignored),
+        "thresholds": asdict(comparison.thresholds),
+    }
+
+
+def to_json(comparison: Comparison, *, indent: int | None = 2, **kwargs: Any) -> str:
+    """:func:`to_dict` serialised with :func:`json.dumps`; ``kwargs`` go to :func:`to_dict`."""
+    return json.dumps(to_dict(comparison, **kwargs), indent=indent, allow_nan=False)
