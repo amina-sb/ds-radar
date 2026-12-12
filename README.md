@@ -16,6 +16,47 @@ pip install -e ".[dev]"
 pytest
 ```
 
+## Quickstart
+
+[`examples/data`](examples/data) holds two monthly extracts of a synthetic
+loan-applications table, made by
+[`examples/make_example.py`](examples/make_example.py). October is the
+reference, the data a credit model was trained on; November has four upstream
+changes injected: a new lending partner whose integration sends income in
+thousands, credit-bureau timeouts that blank `credit_score`, a new `gig`
+employment type, and duplicate submissions from retries.
+[`examples/radar.json`](examples/radar.json) names the key column, the
+timestamp column, and `term_months` as a categorical code. From the
+repository root:
+
+```bash
+ds-radar examples/data/applications_2026-10.csv examples/data/applications_2026-11.csv \
+    --config examples/radar.json
+```
+
+```text
+status: DRIFT
+rows: 3000 reference, 3045 current; 4 of 9 columns flagged (2 drift, 2 warn), 2 skipped
+
+(table)          drift  duplicate rows 0.00% -> 1.48%, p<0.001
+employment_type  drift  PSI 0.291, p<0.001; 1 new category, 4.7% of rows, p<0.001
+annual_income    drift  PSI 0.271, p<0.001; KS 0.223, p<0.001
+channel          warn   PSI 0.130, p<0.001
+credit_score     warn   missing 2.1% -> 10.2%, p<0.001
+```
+
+The command exits with status 1 because the overall status is `drift`, so in a
+pipeline the scoring step would stop here. Each line is one of the injected
+changes: retried submissions show up as duplicate `application_id`s; the new
+category moves `employment_type`; the incomes in thousands pile up in the
+lowest income bin (PSI and KS both above their drift levels); the partner
+channel's growth is a moderate shift in `channel`; and the bureau timeouts
+raise the missing rate of `credit_score` by eight points while the scores that
+are present keep their distribution. `application_id` and `submitted_at` are
+skipped as an identifier and a timestamp. Add `-o report.html` for a
+report with a chart of every column's bins, or `-f json` for one a later step
+can read.
+
 ## Drift metrics
 
 Each metric takes the reference and current values of one column and returns a
