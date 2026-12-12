@@ -124,8 +124,6 @@ def _read(path: str, dates: Sequence[str]) -> pd.DataFrame:
         raise InputError(f"cannot read {path}: {e.strerror or e}") from None
     except (ValueError, ImportError) as e:
         raise InputError(str(e)) from None
-    except pd.errors.ParserError as e:
-        raise InputError(f"cannot parse {path}: {e}") from None
 
 
 def _config(path: str | None) -> Config:

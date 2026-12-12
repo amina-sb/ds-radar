@@ -89,3 +89,16 @@ def test_alignment_does_not_modify_its_inputs() -> None:
     a, _ = align_inferred_dtypes(ref, cur)
     assert a["n"].dtype == "float64"
     assert ref["n"].dtype == "int64"
+
+
+def test_parse_errors_name_the_file(tmp_path: Path) -> None:
+    path = _write(tmp_path / "bad.csv", "a,b\n1,2\n3,4,5,6\n")
+    with pytest.raises(ValueError, match=r"bad\.csv: cannot parse: .*Expected 2 fields"):
+        read_snapshot(path)
+
+
+def test_corrupt_parquet_names_the_file(tmp_path: Path) -> None:
+    pytest.importorskip("pyarrow")
+    path = _write(tmp_path / "bad.parquet", "not parquet")
+    with pytest.raises(ValueError, match=r"bad\.parquet: cannot parse"):
+        read_snapshot(path)

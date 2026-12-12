@@ -48,6 +48,8 @@ def read_snapshot(path: str | Path, *, dates: Sequence[str] = ()) -> pd.DataFram
             raise ImportError(
                 "reading Parquet needs pyarrow: pip install 'ds-radar[parquet]'"
             ) from e
+        except ValueError as e:  # includes pyarrow's ArrowInvalid
+            raise ValueError(f"{path}: cannot parse: {e}") from None
         missing = sorted(set(dates) - set(map(str, df.columns)))
         if missing:
             raise ValueError(f"{path}: no column(s) {missing}")
@@ -55,7 +57,10 @@ def read_snapshot(path: str | Path, *, dates: Sequence[str] = ()) -> pd.DataFram
             df[c] = pd.to_datetime(df[c])
         return df
     if suffix in _TEXT:
-        df = pd.read_csv(path, sep=_TEXT[suffix], low_memory=False)
+        try:
+            df = pd.read_csv(path, sep=_TEXT[suffix], low_memory=False)
+        except ValueError as e:  # includes pandas' ParserError
+            raise ValueError(f"{path}: cannot parse: {e}") from None
         missing = sorted(set(dates) - set(df.columns))
         if missing:
             raise ValueError(f"{path}: no column(s) {missing}")
