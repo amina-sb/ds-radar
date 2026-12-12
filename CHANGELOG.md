@@ -35,10 +35,15 @@ All notable changes to this project are documented here. The format follows
   comparison with capped category lists.
 - `ds_radar.render.to_text` / `to_markdown`: terminal summary and Markdown
   report, worst columns first.
+- `ds_radar.render.to_html`: self-contained HTML report (inline CSS, no
+  scripts) with a reference-vs-current chart and count table of the bins of
+  every compared column.
+- `ColumnReport.bins`: the counts PSI and the chi-square test were computed
+  from; `compare` now bins each column once instead of once per metric.
 - `ds_radar.readers`: CSV/TSV (plain or compressed) and Parquet snapshots,
   date parsing for named columns, and alignment of `int64` / `float64` types
   that only differ because of CSV inference.
-- `ds-radar` command with text, Markdown and JSON output, column options and a
+- `ds-radar` command with text, Markdown, HTML and JSON output, column options and a
   CI-gate exit status (`--fail-on warn|drift|never`; 2 on bad input).
 - `--config`: JSON file with global thresholds and per-column kind, ignore and
   threshold overrides.

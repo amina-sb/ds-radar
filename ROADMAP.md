@@ -31,7 +31,7 @@ Status legend: `[x]` done, `[ ]` planned.
 ## Stage 4 - Report and CLI
 
 - [x] Text, Markdown and JSON reports
-- [ ] Self-contained HTML report
+- [x] Self-contained HTML report
 - [x] `ds-radar` command for CSV / Parquet snapshots
 - [x] CI-gate mode: exit code from the worst status, with `--fail-on`
 - [x] JSON config file for thresholds and per-column settings
@@ -47,4 +47,5 @@ Status legend: `[x]` done, `[ ]` planned.
 - Drift on a sample with a confidence interval for very large tables
 - Time-sliced comparison (many snapshots, drift over time)
 - Multivariate drift via a domain classifier
+- Optional bin counts in the JSON report, so a stored report can be re-drawn
 - Rust or Go core for the binning pass, only if profiling shows it matters
