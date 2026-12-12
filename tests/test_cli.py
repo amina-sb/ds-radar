@@ -118,6 +118,16 @@ def test_format_follows_output_suffix(
     js = tmp_path / "report.json"
     _run([snapshots["ref"], snapshots["drifted"], "-o", js], capsys)
     assert json.loads(js.read_text(encoding="utf-8"))["status"] == "drift"
+    page = tmp_path / "report.html"
+    _run([snapshots["ref"], snapshots["drifted"], "-o", page, "--title", "Nightly"], capsys)
+    text = page.read_text(encoding="utf-8")
+    assert text.startswith("<!doctype html>") and "<h1>Nightly</h1>" in text
+
+
+def test_html_to_stdout(snapshots: dict[str, Path], capsys: Capture) -> None:
+    code, out, _ = _run([snapshots["ref"], snapshots["same"], "-f", "html"], capsys)
+    assert code == 0
+    assert out.startswith("<!doctype html>") and out.rstrip().endswith("</html>")
 
 
 def test_reads_parquet(snapshots: dict[str, Path], tmp_path: Path, capsys: Capture) -> None:

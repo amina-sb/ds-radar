@@ -23,13 +23,19 @@ from ds_radar.binning import ColumnKind
 from ds_radar.compare import Comparison, Status, Thresholds, compare
 from ds_radar.config import Config, read_config
 from ds_radar.readers import align_inferred_dtypes, is_text_format, read_snapshot
-from ds_radar.render import to_markdown, to_text
+from ds_radar.render import to_html, to_markdown, to_text
 from ds_radar.report import to_json
 
 __all__ = ["main"]
 
-_FORMATS = ("text", "markdown", "json")
-_SUFFIX_FORMAT = {".md": "markdown", ".markdown": "markdown", ".json": "json"}
+_FORMATS = ("text", "markdown", "html", "json")
+_SUFFIX_FORMAT = {
+    ".md": "markdown",
+    ".markdown": "markdown",
+    ".html": "html",
+    ".htm": "html",
+    ".json": "json",
+}
 
 
 class InputError(Exception):
@@ -107,7 +113,9 @@ def _parser() -> argparse.ArgumentParser:
         help="report format (default: from the --output extension, else text)",
     )
     g.add_argument("-o", "--output", metavar="FILE", help="write the report here, not stdout")
-    g.add_argument("--title", default="ds-radar report", help="title of the Markdown report")
+    g.add_argument(
+        "--title", default="ds-radar report", help="title of the Markdown and HTML reports"
+    )
     g.add_argument(
         "-v",
         "--verbose",
@@ -172,6 +180,8 @@ def _render(res: Comparison, fmt: str, args: argparse.Namespace) -> str:
         return to_json(res) + "\n"
     if fmt == "markdown":
         return to_markdown(res, title=args.title)
+    if fmt == "html":
+        return to_html(res, title=args.title)
     return to_text(res, verbose=args.verbose)
 
 
