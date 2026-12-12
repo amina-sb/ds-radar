@@ -35,11 +35,14 @@ Status legend: `[x]` done, `[ ]` planned.
 - [x] `ds-radar` command for CSV / Parquet snapshots
 - [x] CI-gate mode: exit code from the worst status, with `--fail-on`
 - [x] JSON config file for thresholds and per-column settings
-- [ ] Bundled example data and a README quickstart that runs as a test
+- [x] Bundled example data and a README quickstart that runs as a test
 - [ ] Release 0.1.0
 
 ## Ideas
 
+- Out-of-range check for numeric columns: share of current values below the
+  reference minimum or above its maximum, graded like the new-category share.
+  PSI and KS miss a unit error in a small share of rows (docs/design.md, 11)
 - Compare a new JSON report with the previous run's and show which findings
   are new
 - Detect numeric identifiers (monotone, all distinct) in addition to string ones

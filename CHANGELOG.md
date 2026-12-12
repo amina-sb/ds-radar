@@ -48,6 +48,9 @@ All notable changes to this project are documented here. The format follows
 - `--config`: JSON file with global thresholds and per-column kind, ignore and
   threshold overrides.
 - `parquet` optional dependency (`pyarrow`).
+- `examples/`: generator, data and config for a synthetic loan-applications
+  table with four injected upstream changes, used by the README quickstart,
+  an end-to-end test and a CI smoke test.
 - `docs/design.md` covering binning, the four drift metrics, schema diff, the
   quality checks, grading, the report formats and the command line.
 
