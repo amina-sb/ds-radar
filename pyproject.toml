@@ -35,6 +35,9 @@ dev = [
     "pandas-stubs>=2.0",
 ]
 
+[project.scripts]
+ds-radar = "ds_radar.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/amina-sb/ds-radar"
 Issues = "https://github.com/amina-sb/ds-radar/issues"

@@ -1,0 +1,173 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+from synthetic import EXPECTED, customers, drifted
+
+from ds_radar.cli import main
+
+N = 5_000
+Capture = pytest.CaptureFixture[str]
+
+
+@pytest.fixture(scope="module")
+def snapshots(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    d = tmp_path_factory.mktemp("snapshots")
+    rng = np.random.default_rng(0)
+    ref = customers(rng, N, 0, "2026-10-01")
+    paths = {
+        "ref": d / "ref.csv",
+        "same": d / "same.csv",
+        "drifted": d / "drifted.csv",
+    }
+    ref.to_csv(paths["ref"], index=False)
+    customers(rng, N, N, "2026-11-01").to_csv(paths["same"], index=False)
+    drifted(rng, N, N, "2026-11-01").to_csv(paths["drifted"], index=False)
+    return paths
+
+
+def _run(args: list[object], capsys: Capture) -> tuple[int, str, str]:
+    code = main([str(a) for a in args])
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def test_unchanged_snapshots_pass(snapshots: dict[str, Path], capsys: Capture) -> None:
+    code, out, _ = _run([snapshots["ref"], snapshots["same"], "--dates", "signup_at"], capsys)
+    assert code == 0
+    assert out.startswith("status: OK\n")
+
+
+def test_drift_fails_the_gate_and_lists_problems(
+    snapshots: dict[str, Path], capsys: Capture
+) -> None:
+    code, out, _ = _run([snapshots["ref"], snapshots["drifted"], "--dates", "signup_at"], capsys)
+    assert code == 1
+    flagged = {line.split()[0] for line in out.splitlines()[3:]} - {"(table)"}
+    assert flagged == set(EXPECTED)
+
+
+@pytest.mark.parametrize(("fail_on", "expected"), [("never", 0), ("drift", 1), ("warn", 1)])
+def test_fail_on(snapshots: dict[str, Path], capsys: Capture, fail_on: str, expected: int) -> None:
+    args = [snapshots["ref"], snapshots["drifted"], "--fail-on", fail_on]
+    assert _run(args, capsys)[0] == expected
+
+
+def test_warn_alone_only_fails_with_fail_on_warn(tmp_path: Path, capsys: Capture) -> None:
+    rng = np.random.default_rng(5)
+    pd.DataFrame({"x": rng.normal(0, 1, 5_000)}).to_csv(tmp_path / "r.csv", index=False)
+    pd.DataFrame({"x": rng.normal(0.4, 1, 5_000)}).to_csv(tmp_path / "c.csv", index=False)
+    args = [tmp_path / "r.csv", tmp_path / "c.csv"]
+    code, out, _ = _run(args, capsys)
+    assert out.startswith("status: WARN")
+    assert code == 0
+    assert _run([*args, "--fail-on", "warn"], capsys)[0] == 1
+
+
+def test_without_dates_a_csv_timestamp_is_an_identifier(
+    snapshots: dict[str, Path], capsys: Capture
+) -> None:
+    _, out, _ = _run([snapshots["ref"], snapshots["same"], "-v"], capsys)
+    line = next(x for x in out.splitlines() if x.startswith("signup_at"))
+    assert "identifier-like" in line
+
+
+def test_column_options(snapshots: dict[str, Path], capsys: Capture) -> None:
+    args = [
+        snapshots["ref"],
+        snapshots["drifted"],
+        "--ignore",
+        "age,plan",
+        "--ignore",
+        "discount",
+        "--keys",
+        "customer_id",
+        "--categorical",
+        "n_orders",
+        "-f",
+        "json",
+    ]
+    code, out, _ = _run(args, capsys)
+    data = json.loads(out)
+    assert data["ignored"] == ["age", "plan", "discount"]
+    assert data["duplicates"]["columns"] == ["customer_id"]
+    assert set(data["summary"]["flagged"]) == {"device", "score"}
+    n_orders = next(c for c in data["columns"] if c["column"] == "n_orders")
+    assert n_orders["kind"] == "categorical"
+    assert code == 1  # device and the removed column are still drift
+
+
+def test_alpha_is_passed_through(snapshots: dict[str, Path], capsys: Capture) -> None:
+    _, out, _ = _run([snapshots["ref"], snapshots["same"], "--alpha", "0.2", "-f", "json"], capsys)
+    assert json.loads(out)["thresholds"]["alpha"] == 0.2
+
+
+def test_format_follows_output_suffix(
+    snapshots: dict[str, Path], tmp_path: Path, capsys: Capture
+) -> None:
+    md = tmp_path / "report.md"
+    code, out, err = _run([snapshots["ref"], snapshots["drifted"], "-o", md], capsys)
+    assert code == 1
+    assert out == ""
+    assert err.strip() == f"ds-radar: drift, report written to {md}"
+    assert md.read_text(encoding="utf-8").startswith("# ds-radar report\n")
+    js = tmp_path / "report.json"
+    _run([snapshots["ref"], snapshots["drifted"], "-o", js], capsys)
+    assert json.loads(js.read_text(encoding="utf-8"))["status"] == "drift"
+
+
+def test_reads_parquet(snapshots: dict[str, Path], tmp_path: Path, capsys: Capture) -> None:
+    pytest.importorskip("pyarrow")
+    for name in ("ref", "drifted"):
+        df = pd.read_csv(snapshots[name], parse_dates=["signup_at"])
+        df.to_parquet(tmp_path / f"{name}.parquet")
+    args = [tmp_path / "ref.parquet", tmp_path / "drifted.parquet", "-v"]
+    code, out, _ = _run(args, capsys)
+    assert code == 1
+    line = next(x for x in out.splitlines() if x.startswith("signup_at"))
+    assert "datetime column" in line  # Parquet keeps the type, no --dates needed
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (["--ignore", "nope"], "neither snapshot"),
+        (["--dates", "nope"], "no column"),
+        (["--categorical", "age", "--numeric", "age"], "both --categorical and --numeric"),
+        (["--alpha", "2"], "alpha"),
+    ],
+)
+def test_bad_options_exit_2(
+    snapshots: dict[str, Path], capsys: Capture, extra: list[str], message: str
+) -> None:
+    code, out, err = _run([snapshots["ref"], snapshots["same"], *extra], capsys)
+    assert code == 2
+    assert out == ""
+    assert err.startswith("ds-radar: error:") and message in err
+
+
+def test_missing_file_exits_2(tmp_path: Path, capsys: Capture) -> None:
+    code, _, err = _run([tmp_path / "a.csv", tmp_path / "b.csv"], capsys)
+    assert code == 2
+    assert "cannot read" in err
+
+
+def test_usage_error_exits_2() -> None:
+    with pytest.raises(SystemExit) as e:
+        main(["only-one.csv"])
+    assert e.value.code == 2
+
+
+def test_module_entry_point(snapshots: dict[str, Path]) -> None:
+    proc = subprocess.run(
+        [sys.executable, "-m", "ds_radar", str(snapshots["ref"]), str(snapshots["same"])],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.startswith("status:")
