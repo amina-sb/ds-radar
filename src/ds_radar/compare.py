@@ -21,8 +21,8 @@ from typing import Any
 
 import pandas as pd
 
-from ds_radar.binning import ColumnKind, infer_kind
-from ds_radar.metrics import DriftResult, chi_square_test, ks_test, psi
+from ds_radar.binning import BinnedCounts, ColumnKind, bin_columns, infer_kind
+from ds_radar.metrics import DriftResult, chi_square_from_counts, ks_test, psi_from_counts
 from ds_radar.quality import (
     CardinalityChange,
     ConstantChange,
@@ -124,6 +124,8 @@ class ColumnReport:
     ``drift`` maps metric name to result and is empty when the column could not
     be compared (no non-missing values in a snapshot, or its kind changed) or
     was skipped; ``skipped`` then says why distribution checks were not run.
+    ``bins`` holds the counts PSI and the chi-square test were computed from,
+    under the same conditions as ``drift``.
     """
 
     column: str
@@ -134,6 +136,7 @@ class ColumnReport:
     drift: dict[str, DriftResult] = field(default_factory=dict)
     cardinality: CardinalityChange | None = None
     skipped: str | None = None
+    bins: BinnedCounts | None = None
 
     @property
     def status(self) -> Status:
@@ -241,9 +244,12 @@ def _compare_column(
     if not comparable:
         return ColumnReport(name, kind, findings, miss, const)
 
+    bins = bin_columns(ref, cur, kind=kind, n_bins=t.n_bins)
     drift: dict[str, DriftResult] = {}
-    drift["psi"] = psi(ref, cur, kind=kind, n_bins=t.n_bins)
-    drift["chi_square"] = chi_square_test(ref, cur, kind=kind, n_bins=t.n_bins)
+    drift["psi"] = DriftResult(
+        "psi", psi_from_counts(bins.reference, bins.current), bins.n_reference, bins.n_current
+    )
+    drift["chi_square"] = chi_square_from_counts(bins.reference, bins.current)
     chi_p = drift["chi_square"].p_value
     value = drift["psi"].statistic
     status = _grade(value, t.psi_warn, t.psi_drift, chi_p, t.alpha)
@@ -262,7 +268,7 @@ def _compare_column(
         noun = "category" if len(card.new) == 1 else "categories"
         msg = f"{len(card.new)} new {noun}, {card.new_share:.1%} of rows{_p(card.p_value)}"
         findings.append(Finding("new_categories", status, msg, card.new_share))
-    return ColumnReport(name, kind, findings, miss, const, drift, card)
+    return ColumnReport(name, kind, findings, miss, const, drift, card, bins=bins)
 
 
 ThresholdOverride = Thresholds | Mapping[str, Any]

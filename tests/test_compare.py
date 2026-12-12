@@ -2,7 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from ds_radar.binning import ColumnKind
 from ds_radar.compare import Status, Thresholds, compare, worst
+from ds_radar.metrics import chi_square_test, psi
 
 
 def _frame(rng: np.random.Generator, n: int, shift: float = 0.0) -> pd.DataFrame:
@@ -21,6 +23,20 @@ def test_identical_distributions_are_ok() -> None:
     assert res.flagged() == []
     assert [f.check for f in res.column("age").findings] == ["missing", "psi", "ks"]
     assert [f.check for f in res.column("plan").findings] == ["missing", "psi", "new_categories"]
+
+
+def test_bins_kept_on_the_report_match_the_standalone_metrics() -> None:
+    rng = np.random.default_rng(11)
+    ref, cur = _frame(rng, 2_000), _frame(rng, 2_000, shift=3.0)
+    res = compare(ref, cur, thresholds=Thresholds(n_bins=8))
+    for name, kind in (("age", ColumnKind.NUMERIC), ("plan", ColumnKind.CATEGORICAL)):
+        c = res.column(name)
+        assert c.bins is not None and c.bins.kind is kind
+        assert c.bins.n_reference == 2_000 and c.bins.n_current == 2_000
+        assert c.drift["psi"] == psi(ref[name], cur[name], n_bins=8)
+        assert c.drift["chi_square"] == chi_square_test(ref[name], cur[name], n_bins=8)
+    age_bins = res.column("age").bins
+    assert age_bins is not None and len(age_bins.labels) == 8
 
 
 def test_mean_shift_is_drift_on_psi_and_ks() -> None:
@@ -86,7 +102,7 @@ def test_all_missing_column_is_reported_without_drift_metrics() -> None:
     ref, cur = _frame(rng, 1_000), _frame(rng, 1_000)
     cur["age"] = np.nan
     report = compare(ref, cur).column("age")
-    assert report.drift == {}
+    assert report.drift == {} and report.bins is None
     assert {f.check: f.status for f in report.findings} == {
         "missing": Status.DRIFT,
         "constant": Status.DRIFT,
@@ -155,6 +171,7 @@ def test_identifier_and_timestamp_columns_skip_distribution_checks() -> None:
     assert order_id.skipped is not None and order_id.skipped.startswith("identifier-like")
     assert created_at.skipped == "datetime column"
     assert order_id.drift == {} and created_at.drift == {}
+    assert order_id.bins is None and created_at.bins is None
     assert res.column("amount").skipped is None
 
 
