@@ -319,7 +319,7 @@ whose kind is set explicitly with `kinds` is never treated as an identifier.
 
 `overrides` takes either a full `Thresholds` for a column or a dict of the
 fields to change from the global thresholds. The dict form is what a config
-file will produce in the CLI, and it means a column override does not silently
+file produces in the CLI (section 10), and it means a column override does not silently
 reset every other threshold to its default. Every column name in `ignore`,
 `overrides`, `kinds` and `keys` must exist in at least one snapshot; a typo
 raises instead of disabling a check.
@@ -328,7 +328,89 @@ Ignored columns are dropped before the schema diff and the duplicate check, so
 a per-row load timestamp, present in both snapshots, does not make every
 double-loaded row look unique.
 
-## 10. Known limitations
+## 10. Reports and the command line (`report.py`, `render.py`, `cli.py`)
+
+### JSON layout
+
+`report.to_dict` is the machine-readable form: every finding, every metric with
+its p-value and sample sizes, the schema diff, the duplicate counts and the
+thresholds that were applied, so a stored report can be re-read without
+re-running the comparison. It carries a `schema_version`; within a version,
+fields may be added but are never renamed or removed, so a consumer that reads
+known keys keeps working.
+
+- `NaN` and infinities become `null`. JSON has no NaN, and Python's `json`
+  would otherwise write the non-standard token `NaN` that other parsers reject
+  (`to_json` uses `allow_nan=False` so this cannot regress silently).
+- Lists of new and vanished categories are cut to 50 values; `n_new` and
+  `n_vanished` are always the full counts. A free-text column that slipped past
+  the identifier heuristic can have one new category per row, and a report
+  that is as large as the data is not a report.
+- Category values that are not JSON types (a `Decimal`, a tuple) are written
+  with `str`; timestamps use ISO 8601.
+
+### Text and Markdown
+
+Both list the columns worst status first and keep the input order within a
+status (a stable sort), so the top of the output is what needs attention and
+two reports of the same table line up. The text form shows only problems by
+default: on a 200-column table the useful output is the five lines that are
+not `ok`. The Markdown table has fixed PSI, KS and missing-rate columns and
+puts only the other flagged messages (new categories, constant column) in the
+notes; the full list of flagged findings follows per column.
+
+### Exit status
+
+| Status | Meaning |
+| --- | --- |
+| 0 | overall status below `--fail-on` |
+| 1 | overall status at or above `--fail-on` |
+| 2 | bad arguments, unreadable or unparsable input, invalid config |
+
+The default `--fail-on drift` stops a pipeline on findings at the drift level
+and lets warnings through. Bad input gets its own code so a CI job can tell
+"the data moved" from "the job is misconfigured". The same convention is used
+by `backtest-audit`. When the report is written to a file the overall status
+is also printed on stderr, so a CI log shows the outcome without opening the
+artifact.
+
+### Reading CSV
+
+Parquet stores column types; CSV does not, and pandas infers them from each
+file on its own. Two problems follow:
+
+- **Integers with blanks.** An integer column is read as `int64`, unless the
+  file has an empty cell in it, in which case the whole column is `float64`.
+  If only the current file has a missing value, the schema diff would report
+  `int64 -> float64` next to the missing-value finding that already describes
+  the change. `readers.align_inferred_dtypes` casts the `int64` side to
+  `float64` when the other side holds only whole numbers, and only when both
+  inputs are text files. A float column with fractional values against an
+  integer one is still reported.
+- **Timestamps.** A timestamp column in a CSV is a string column, and since
+  nearly every value is distinct it is skipped as identifier-like rather than
+  as a datetime column. The result is the same (only the missing and constant
+  checks run), but the reason in the report is wrong, so `--dates` parses named
+  columns. Automatic date detection was not added: guessing formats per column
+  is slow on wide files and silently wrong for strings such as `"2024-1"`
+  product codes.
+
+### Configuration file
+
+`--config` takes JSON with global `thresholds`, per-column entries (`kind`,
+`ignore` and any threshold field) under `columns`, `keys` and `dates`. JSON
+rather than TOML or YAML: `tomllib` is only in the standard library from Python
+3.11, the package supports 3.10, and a YAML parser would be a dependency for
+one file. Unknown keys at any level are errors, for the same reason as unknown
+column names in `compare`.
+
+Command-line column options are merged into the file (`--ignore`, `--dates`,
+`--categorical`, `--numeric`), so a one-off exclusion does not mean copying the
+config. `--keys` and `--alpha` replace the file's value instead: a key is a set
+of columns that identifies a row together, and a union of two such sets is a
+different key.
+
+## 11. Known limitations
 
 - All metrics are univariate. A change in the joint distribution with stable
   marginals (two columns that used to be correlated and no longer are) is not
@@ -341,6 +423,8 @@ double-loaded row look unique.
   comparison; use `overrides` or `ignore` for columns that are expected to move.
 - The identifier heuristic misses IDs with repeated values (a customer ID in an
   orders table) and numeric keys; both need `ignore`.
+- The CLI reads both snapshots fully into memory. Tables that do not fit need
+  to be sampled before the comparison.
 
 ## References
 
