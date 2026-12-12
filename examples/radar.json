@@ -1,0 +1,7 @@
+{
+  "keys": ["application_id"],
+  "dates": ["submitted_at"],
+  "columns": {
+    "term_months": {"kind": "categorical"}
+  }
+}
