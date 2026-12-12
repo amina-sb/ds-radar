@@ -1,10 +1,14 @@
+import re
+from html.parser import HTMLParser
+
 import numpy as np
 import pandas as pd
 import pytest
 from synthetic import EXPECTED, customers, drifted
 
 from ds_radar import Comparison, compare
-from ds_radar.render import _md, to_markdown, to_text
+from ds_radar.binning import bin_columns
+from ds_radar.render import MAX_CHART_BINS, _bin_labels, _md, to_html, to_markdown, to_text
 
 
 @pytest.fixture(scope="module")
@@ -79,3 +83,108 @@ def test_markdown_escapes_pipes_in_names_and_lists_vanished() -> None:
 
 def test_md_escape() -> None:
     assert _md("a|b\nc\\d") == "a\\|b c\\\\d"
+
+
+# ---------------------------------------------------------------------- HTML
+
+_VOID = {"meta", "br", "hr", "img", "input", "link"}
+
+
+class _TagChecker(HTMLParser):
+    """Fails on a closing tag that does not match the innermost open element."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stack: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag not in _VOID:
+            self.stack.append(tag)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        pass  # SVG shapes such as <path .../>
+
+    def handle_endtag(self, tag: str) -> None:
+        assert self.stack and self.stack[-1] == tag, f"unexpected </{tag}>, open: {self.stack}"
+        self.stack.pop()
+
+
+def _check_tags(page: str) -> None:
+    checker = _TagChecker()
+    checker.feed(page)
+    checker.close()
+    assert checker.stack == []
+
+
+def test_html_is_self_contained_and_well_nested(drifted_comparison: Comparison) -> None:
+    page = to_html(drifted_comparison, title="Nightly customers")
+    assert page.startswith("<!doctype html>")
+    assert "<title>Nightly customers</title>" in page
+    assert "<script" not in page
+    assert not re.search(r"(src|href)=\"(https?:)?//", page)
+    _check_tags(page)
+
+
+def test_html_sections_follow_the_column_order(drifted_comparison: Comparison) -> None:
+    page = to_html(drifted_comparison)
+    sections = re.findall(r'<details class="column" id="(col-\d+)"( open)?>', page)
+    assert len(sections) == len(drifted_comparison.columns)
+    assert [s[1] == " open" for s in sections] == [True] * len(EXPECTED) + [False] * (
+        len(sections) - len(EXPECTED)
+    )
+    rows = re.findall(r'<tr><td><a href="#(col-\d+)"><code>([^<]*)</code>', page)
+    assert [r[0] for r in rows] == [s[0] for s in sections]
+    assert set(r[1] for r in rows[: len(EXPECTED)]) == set(EXPECTED)
+    assert '<span class="pill drift big">drift</span>' in page
+
+
+def test_html_charts_every_compared_column(drifted_comparison: Comparison) -> None:
+    page = to_html(drifted_comparison)
+    compared = [c for c in drifted_comparison.columns if c.bins is not None]
+    assert page.count('<svg class="dist"') == len(compared)
+    age = drifted_comparison.column("age")
+    assert age.bins is not None
+    chart = page[page.index('aria-label="Share of rows per bin of age,') :]
+    chart = chart[: chart.index("</svg>")]
+    assert chart.count('<g class="bin">') == len(age.bins.labels)
+    assert "Distribution not compared: datetime column." in page
+
+
+def test_clean_html_has_every_section_closed(clean_comparison: Comparison) -> None:
+    page = to_html(clean_comparison)
+    assert " open>" not in page
+    assert '<span class="pill ok big">ok</span>' in page
+    _check_tags(page)
+
+
+def test_html_escapes_names_values_and_title() -> None:
+    name = '<b class="x">&</b>'
+    ref = pd.DataFrame({name: ["<i>", "y", "z"] * 200})
+    cur = pd.DataFrame({name: ["<i>"] * 300 + ["<script>"] * 300})
+    page = to_html(compare(ref, cur), title="a < b")
+    assert "<title>a &lt; b</title>" in page
+    assert name not in page and "&lt;b class=&quot;x&quot;&gt;&amp;&lt;/b&gt;" in page
+    assert "<script" not in page and "&#x27;&lt;script&gt;&#x27;" in page
+    _check_tags(page)
+
+
+def test_html_draws_only_the_largest_categories() -> None:
+    rng = np.random.default_rng(3)
+    cats = [f"c{i:02d}" for i in range(40)]
+    p = np.r_[np.full(10, 0.07), np.full(30, 0.01)]
+    ref = pd.DataFrame({"cat": rng.choice(cats, 4_000, p=p)})
+    cur = pd.DataFrame({"cat": rng.choice(cats, 4_000, p=p)})
+    page = to_html(compare(ref, cur))
+    assert page.count('<g class="bin">') == MAX_CHART_BINS
+    assert f"{40 - MAX_CHART_BINS} more categories not drawn" in page
+    assert page.count("<tr><td>&#x27;c") == 40  # the count table lists every bin
+
+
+def test_numeric_bin_labels_are_right_closed_intervals() -> None:
+    bins = bin_columns(np.arange(1.0, 101.0), np.arange(1.0, 101.0), n_bins=4)
+    assert _bin_labels(bins) == [
+        ("≤ 25", "(-inf, 25]"),
+        ("25 – 50", "(25, 50]"),
+        ("50 – 75", "(50, 75]"),
+        ("> 75", "(75, inf)"),
+    ]

@@ -1,11 +1,17 @@
 """Human-readable renderings of a :class:`~ds_radar.compare.Comparison`.
 
-Both renderers list columns worst status first, keeping the input order within
+Every renderer lists columns worst status first, keeping the input order within
 a status, so the columns that need attention are at the top of a long table.
 """
 
 from __future__ import annotations
 
+import html
+from itertools import pairwise
+
+import numpy as np
+
+from ds_radar.binning import BinnedCounts, ColumnKind
 from ds_radar.compare import ColumnReport, Comparison, Finding, Status
 
 
@@ -141,4 +147,277 @@ def to_markdown(comparison: Comparison, *, title: str = "ds-radar report") -> st
                 out.append(
                     f"- vanished categories: {shown}{f' and {more} more' if more > 0 else ''}"
                 )
+    return "\n".join(out) + "\n"
+
+
+# ---------------------------------------------------------------------- HTML
+
+# Status colours come with the status word in the same element, never alone.
+# Reference and current are the first two categorical hues, stepped for each
+# colour scheme.
+_CSS = """
+:root {
+  color-scheme: light;
+  --surface: #ffffff; --surface-2: #f5f5f4; --border: #e2e2e0;
+  --text: #191919; --text-2: #666666;
+  --reference: #257de0; --current: #f47230;
+  --ok: #0aac23; --warn: #fbb315; --drift: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --surface: #191919; --surface-2: #232323; --border: #3a3a3a;
+    --text: #efefef; --text-2: #9c9c9c;
+    --reference: #338ced; --current: #e76624;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 24px 16px 48px; background: var(--surface); color: var(--text);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+main { max-width: 960px; margin: 0 auto; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+h2 { font-size: 16px; margin: 32px 0 8px; }
+.meta { color: var(--text-2); }
+p.meta { margin: 4px 0; }
+code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.pill {
+  display: inline-block; padding: 0 8px; border-radius: 9px; font-size: 12px;
+  font-weight: 600; line-height: 18px; color: #191919; white-space: nowrap;
+}
+.pill.ok { background: var(--ok); }
+.pill.warn { background: var(--warn); }
+.pill.drift { background: var(--drift); color: #ffffff; }
+.pill.big { font-size: 14px; line-height: 24px; padding: 0 12px; border-radius: 12px; }
+ul.findings { list-style: none; padding: 0; margin: 8px 0; }
+ul.findings li { margin: 4px 0; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+th { color: var(--text-2); font-weight: 600; font-size: 12px; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+details.column { border: 1px solid var(--border); border-radius: 8px; margin: 8px 0; }
+details.column > summary { padding: 8px 12px; cursor: pointer; }
+details.column > div { padding: 0 12px 12px; }
+details.bins summary { color: var(--text-2); cursor: pointer; font-size: 12px; }
+details.bins table { max-width: 480px; font-size: 12px; }
+.legend { color: var(--text-2); font-size: 12px; margin: 8px 0 4px; }
+.swatch {
+  display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+  margin: 0 4px 0 12px; vertical-align: -1px;
+}
+.legend .swatch:first-child { margin-left: 0; }
+svg.dist { display: block; width: 100%; max-width: 560px; height: auto; }
+svg.dist text { fill: var(--text-2); font-size: 11px; }
+svg.dist .reference { fill: var(--reference); }
+svg.dist .current { fill: var(--current); }
+svg.dist .axis { stroke: var(--border); }
+svg.dist g.bin:hover .band { fill: var(--surface-2); }
+"""
+
+# At most this many bins are drawn for a categorical column: the categories
+# with the largest share in either snapshot, in their usual order.
+MAX_CHART_BINS = 15
+_LABEL_CHARS = 22
+
+
+def _e(text: object) -> str:
+    return html.escape(str(text), quote=True)
+
+
+def _pill(status: Status, *, big: bool = False) -> str:
+    cls = f"pill {status.value}{' big' if big else ''}"
+    return f'<span class="{cls}">{status.value}</span>'
+
+
+def _short(text: str) -> str:
+    return text if len(text) <= _LABEL_CHARS else text[: _LABEL_CHARS - 1] + "…"
+
+
+def _bin_labels(bins: BinnedCounts) -> list[tuple[str, str]]:
+    """(short label, full description) of every bin. Numeric bins are right-closed."""
+    if bins.kind is ColumnKind.CATEGORICAL:
+        return [(_short(str(v)), repr(v)) for v in bins.labels]
+    edges = [float(e) for e in bins.labels[:-1]]
+    if not edges:
+        return [("all values", "all values")]
+    out = [(f"≤ {edges[0]:.4g}", f"(-inf, {edges[0]:.6g}]")]
+    out += [(f"{lo:.4g} – {hi:.4g}", f"({lo:.6g}, {hi:.6g}]") for lo, hi in pairwise(edges)]
+    out.append((f"> {edges[-1]:.4g}", f"({edges[-1]:.6g}, inf)"))
+    return out
+
+
+def _shown_bins(bins: BinnedCounts) -> list[int]:
+    n = len(bins.labels)
+    if bins.kind is ColumnKind.NUMERIC or n <= MAX_CHART_BINS:
+        return list(range(n))
+    share = np.maximum(bins.reference / bins.n_reference, bins.current / bins.n_current)
+    top = np.argsort(-share, kind="stable")[:MAX_CHART_BINS]
+    return sorted(int(i) for i in top)
+
+
+def _bar(x: float, y: float, width: float, height: float, cls: str) -> str:
+    """A horizontal bar from the baseline ``x`` with a rounded data end."""
+    if width <= 0:
+        return ""
+    r = min(height / 2, 3.0, width)
+    return (
+        f'<path class="{cls}" d="M{x:.1f},{y:.1f}h{width - r:.1f}'
+        f"a{r:.1f},{r:.1f} 0 0 1 {r:.1f},{r:.1f}v{height - 2 * r:.1f}"
+        f'a{r:.1f},{r:.1f} 0 0 1 {-r:.1f},{r:.1f}h{-(width - r):.1f}z"/>'
+    )
+
+
+def _chart(column: str, bins: BinnedCounts) -> str:
+    """Paired horizontal bars of the reference and current share of each bin,
+    followed by the exact counts in a collapsed table."""
+    labels = _bin_labels(bins)
+    shown = _shown_bins(bins)
+    ref = bins.reference / bins.n_reference
+    cur = bins.current / bins.n_current
+    top = float(max(ref[shown].max(), cur[shown].max())) or 1.0
+
+    label_w, plot_w, row_h, bar_h, gap = 150, 380, 24, 8, 2
+    height = len(shown) * row_h + 20
+    parts = [
+        f'<svg class="dist" viewBox="0 0 {label_w + plot_w + 10} {height}" role="img" '
+        f'aria-label="Share of rows per bin of {_e(column)}, reference and current">'
+    ]
+    for row, i in enumerate(shown):
+        y = row * row_h
+        short, full = labels[i]
+        tip = (
+            f"{full}: reference {ref[i]:.1%} ({bins.reference[i]}), "
+            f"current {cur[i]:.1%} ({bins.current[i]})"
+        )
+        y0 = y + (row_h - 2 * bar_h - gap) / 2
+        parts += [
+            f'<g class="bin"><title>{_e(tip)}</title>',
+            f'<rect class="band" x="0" y="{y}" width="{label_w + plot_w}" height="{row_h}" '
+            'fill="transparent"/>',
+            f'<text x="{label_w - 8}" y="{y + row_h / 2 + 4:.1f}" text-anchor="end">'
+            f"{_e(short)}</text>",
+            _bar(label_w, y0, plot_w * ref[i] / top, bar_h, "reference"),
+            _bar(label_w, y0 + bar_h + gap, plot_w * cur[i] / top, bar_h, "current"),
+            "</g>",
+        ]
+    axis_y = len(shown) * row_h
+    parts += [
+        f'<line class="axis" x1="{label_w}" y1="0" x2="{label_w}" y2="{axis_y}"/>',
+        f'<text x="{label_w}" y="{axis_y + 14}">0%</text>',
+        f'<text x="{label_w + plot_w}" y="{axis_y + 14}" text-anchor="end">{top:.0%}</text>',
+        "</svg>",
+    ]
+    hidden = len(labels) - len(shown)
+    note = ""
+    if hidden:
+        rest = [i for i in range(len(labels)) if i not in set(shown)]
+        note = (
+            f'<p class="meta">{hidden} more categories not drawn: {ref[rest].sum():.1%} of '
+            f"reference rows, {cur[rest].sum():.1%} of current rows.</p>"
+        )
+    rows = "".join(
+        f'<tr><td>{_e(full)}</td><td class="num">{bins.reference[i]}</td>'
+        f'<td class="num">{ref[i]:.1%}</td><td class="num">{bins.current[i]}</td>'
+        f'<td class="num">{cur[i]:.1%}</td></tr>'
+        for i, (_, full) in enumerate(labels)
+    )
+    table = (
+        '<details class="bins"><summary>Counts per bin</summary><div class="scroll"><table>'
+        '<tr><th>Bin</th><th class="num">Reference</th><th class="num">%</th>'
+        f'<th class="num">Current</th><th class="num">%</th></tr>{rows}</table></div></details>'
+    )
+    legend = (
+        '<p class="legend"><span class="swatch" style="background:var(--reference)"></span>'
+        'reference<span class="swatch" style="background:var(--current)"></span>current</p>'
+    )
+    return legend + "".join(parts) + note + table
+
+
+def _values_line(what: str, values: list[object], limit: int = 20) -> str:
+    shown = ", ".join(f"<code>{_e(repr(v))}</code>" for v in values[:limit])
+    more = len(values) - limit
+    return f"<p>{what}: {shown}{f' and {more} more' if more > 0 else ''}</p>"
+
+
+def _column_section(c: ColumnReport, anchor: str) -> str:
+    is_open = " open" if c.status is not Status.OK else ""
+    kind = "skipped" if c.skipped is not None else c.kind.value
+    out = [
+        f'<details class="column" id="{anchor}"{is_open}><summary>{_pill(c.status)} '
+        f'<code>{_e(c.column)}</code> <span class="meta">{kind}</span></summary><div>'
+    ]
+    if c.skipped is not None:
+        out.append(f'<p class="meta">Distribution not compared: {_e(c.skipped)}.</p>')
+    out.append('<ul class="findings">')
+    out += [f"<li>{_pill(f.status)} {_e(f.message)}</li>" for f in c.findings]
+    out.append("</ul>")
+    if c.cardinality is not None:
+        if c.cardinality.new:
+            out.append(_values_line("new categories", c.cardinality.new))
+        if c.cardinality.vanished:
+            out.append(_values_line("vanished categories", c.cardinality.vanished))
+    if c.bins is not None:
+        out.append(_chart(c.column, c.bins))
+    out.append("</div></details>")
+    return "".join(out)
+
+
+def to_html(comparison: Comparison, *, title: str = "ds-radar report") -> str:
+    """A self-contained HTML page: no scripts and no external resources, so it can
+    be stored as a CI artifact or attached to an email and opened anywhere.
+
+    It has the content of :func:`to_markdown` plus, for each compared column,
+    a chart of the reference and current share of rows per bin (the bins PSI
+    and the chi-square test used) with the exact counts in a table.
+    """
+    from ds_radar import __version__
+
+    d = comparison.duplicates
+    ordered = _ordered(comparison)
+    anchors = {id(c): f"col-{i}" for i, c in enumerate(ordered)}
+    out = [
+        "<!doctype html>",
+        '<html lang="en"><head><meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        f"<title>{_e(title)}</title><style>{_CSS}</style></head><body><main>",
+        f"<h1>{_e(title)}</h1>",
+        f"<p>{_pill(comparison.status, big=True)} {_e(_counts(comparison))}</p>",
+        f'<p class="meta">Rows: {d.n_reference} reference, {d.n_current} current. '
+        f"ds-radar {_e(__version__)}.</p>",
+        "<h2>Table</h2>",
+        '<ul class="findings">',
+    ]
+    out += [f"<li>{_pill(f.status)} {_e(f.message)}</li>" for f in comparison.table_findings]
+    if comparison.ignored:
+        names = ", ".join(f"<code>{_e(c)}</code>" for c in comparison.ignored)
+        out.append(f'<li><span class="meta">ignored:</span> {names}</li>')
+    out += [
+        "</ul>",
+        "<h2>Columns</h2>",
+        '<div class="scroll"><table><tr><th>Column</th><th>Kind</th><th>Status</th>'
+        '<th class="num">PSI</th><th class="num">KS</th><th>Missing</th><th>Notes</th></tr>',
+    ]
+    for c in ordered:
+        m = c.missing
+        out.append(
+            f'<tr><td><a href="#{anchors[id(c)]}"><code>{_e(c.column)}</code></a></td>'
+            f"<td>{'-' if c.skipped is not None else c.kind.value}</td><td>{_pill(c.status)}</td>"
+            f'<td class="num">{_stat(c, "psi")}</td><td class="num">{_stat(c, "ks")}</td>'
+            f"<td>{m.rate_reference:.1%} → {m.rate_current:.1%}</td>"
+            f"<td>{_e(_table_notes(c))}</td></tr>"
+        )
+    out += ["</table></div>", "<h2>Details</h2>"]
+    out += [_column_section(c, anchors[id(c)]) for c in ordered]
+    t = comparison.thresholds
+    rows = "".join(
+        f'<tr><td><code>{name}</code></td><td class="num">{value}</td></tr>'
+        for name, value in vars(t).items()
+    )
+    out += [
+        '<h2>Thresholds</h2><details class="bins"><summary>Values used for grading</summary>',
+        f"<table>{rows}</table></details>",
+        "</main></body></html>",
+    ]
     return "\n".join(out) + "\n"
