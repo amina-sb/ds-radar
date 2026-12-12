@@ -442,6 +442,22 @@ config. `--keys` and `--alpha` replace the file's value instead: a key is a set
 of columns that identifies a row together, and a union of two such sets is a
 different key.
 
+### Bundled example
+
+`examples/` holds two generated extracts of a loan-applications table rather
+than a public dataset: tests and CI cannot download data, and with a generator
+every change in the current extract is known, so the end-to-end test can
+assert the status of every column, not only that the command runs. The
+committed CSVs are checked against the generator in the test suite, so they
+cannot drift from the code that documents them.
+
+The changes are ones that reach production pipelines: a unit change from one
+source, an enrichment call that times out, a new form option, retried
+writes. Their sizes were chosen so that each check fires, and building the
+example showed where that stops (next section): a unit error in 10% of
+`annual_income` gives PSI 0.07 and KS 0.11, below both warn levels, and at 5%
+it is invisible. The example uses 22% (PSI 0.27, KS 0.22).
+
 ## 11. Known limitations
 
 - All metrics are univariate. A change in the joint distribution with stable
@@ -455,6 +471,12 @@ different key.
   comparison; use `overrides` or `ignore` for columns that are expected to move.
 - The identifier heuristic misses IDs with repeated values (a customer ID in an
   orders table) and numeric keys; both need `ignore`.
+- Drift metrics measure how much of the distribution moved, not where to. A
+  unit error in a small share of rows moves those rows far out of the
+  reference range but only shifts a few percent of the mass, so PSI and KS
+  stay low (see the bundled example above). A range check (share of current
+  values outside the reference's observed range) would catch it directly and
+  is listed under Ideas.
 - The CLI reads both snapshots fully into memory. Tables that do not fit need
   to be sampled before the comparison.
 
