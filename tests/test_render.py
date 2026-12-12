@@ -8,7 +8,7 @@ from synthetic import EXPECTED, customers, drifted
 
 from ds_radar import Comparison, compare
 from ds_radar.binning import bin_columns
-from ds_radar.render import MAX_CHART_BINS, _bin_labels, _md, to_html, to_markdown, to_text
+from ds_radar.render import MAX_CHART_BINS, _bin_labels, _edge, _md, to_html, to_markdown, to_text
 
 
 @pytest.fixture(scope="module")
@@ -178,6 +178,14 @@ def test_html_draws_only_the_largest_categories() -> None:
     assert page.count('<g class="bin">') == MAX_CHART_BINS
     assert f"{40 - MAX_CHART_BINS} more categories not drawn" in page
     assert page.count("<tr><td>&#x27;c") == 40  # the count table lists every bin
+
+
+def test_large_bin_edges_are_grouped_not_exponential() -> None:
+    values = np.linspace(20_000.0, 120_000.0, 1_001)
+    labels = _bin_labels(bin_columns(values, values, n_bins=2))
+    assert labels == [("\u2264 70,000", "(-inf, 70000]"), ("> 70,000", "(70000, inf)")]
+    assert _edge(31_449.0) == "31,450" and _edge(-45_678.9) == "-45,680"
+    assert _edge(0.028251) == "0.02825" and _edge(999.5) == "999.5"
 
 
 def test_numeric_bin_labels_are_right_closed_intervals() -> None:

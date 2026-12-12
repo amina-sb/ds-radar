@@ -235,6 +235,19 @@ def _short(text: str) -> str:
     return text if len(text) <= _LABEL_CHARS else text[: _LABEL_CHARS - 1] + "…"
 
 
+def _edge(x: float) -> str:
+    """A bin edge for a chart label: at most four significant digits, and
+    thousands separators instead of an exponent for large values."""
+    if abs(x) >= 1_000:
+        digits = len(f"{abs(x):.0f}")
+        return f"{round(x, 4 - digits):,.0f}"
+    return f"{x:.4g}"
+
+
+def _exact(x: float) -> str:
+    return np.format_float_positional(x, trim="-")
+
+
 def _bin_labels(bins: BinnedCounts) -> list[tuple[str, str]]:
     """(short label, full description) of every bin. Numeric bins are right-closed."""
     if bins.kind is ColumnKind.CATEGORICAL:
@@ -242,9 +255,12 @@ def _bin_labels(bins: BinnedCounts) -> list[tuple[str, str]]:
     edges = [float(e) for e in bins.labels[:-1]]
     if not edges:
         return [("all values", "all values")]
-    out = [(f"≤ {edges[0]:.4g}", f"(-inf, {edges[0]:.6g}]")]
-    out += [(f"{lo:.4g} – {hi:.4g}", f"({lo:.6g}, {hi:.6g}]") for lo, hi in pairwise(edges)]
-    out.append((f"> {edges[-1]:.4g}", f"({edges[-1]:.6g}, inf)"))
+    out = [(f"≤ {_edge(edges[0])}", f"(-inf, {_exact(edges[0])}]")]
+    out += [
+        (f"{_edge(lo)} – {_edge(hi)}", f"({_exact(lo)}, {_exact(hi)}]")
+        for lo, hi in pairwise(edges)
+    ]
+    out.append((f"> {_edge(edges[-1])}", f"({_exact(edges[-1])}, inf)"))
     return out
 
 
