@@ -171,3 +171,57 @@ def test_module_entry_point(snapshots: dict[str, Path]) -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.startswith("status:")
+
+
+def test_config_file(snapshots: dict[str, Path], tmp_path: Path, capsys: Capture) -> None:
+    cfg = tmp_path / "radar.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "columns": {
+                    # a known seasonal shift in age; the device rollout is expected
+                    "age": {"psi_drift": 1.0, "ks_drift": 1.0},
+                    "device": {"ignore": True},
+                    "n_orders": {"kind": "categorical"},
+                },
+                "keys": ["customer_id"],
+                "dates": ["signup_at"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    code, out, _ = _run([snapshots["ref"], snapshots["drifted"], "-c", cfg, "-f", "json"], capsys)
+    data = json.loads(out)
+    cols = {c["column"]: c for c in data["columns"]}
+    assert cols["age"]["status"] == "warn"
+    assert "device" not in cols and data["ignored"] == ["device"]
+    assert cols["n_orders"]["kind"] == "categorical"
+    assert cols["signup_at"]["skipped"] == "datetime column"
+    assert data["duplicates"]["columns"] == ["customer_id"]
+    assert code == 1  # plan and discount still drift
+
+    # command-line options add to the config, and --alpha overrides it
+    args = [
+        snapshots["ref"],
+        snapshots["drifted"],
+        "-c",
+        cfg,
+        "--ignore",
+        "plan",
+        "--alpha",
+        "0.05",
+    ]
+    data = json.loads(_run([*args, "-f", "json"], capsys)[1])
+    assert data["ignored"] == ["device", "plan"]
+    assert data["thresholds"]["alpha"] == 0.05
+
+
+def test_bad_config_exits_2(snapshots: dict[str, Path], tmp_path: Path, capsys: Capture) -> None:
+    cfg = tmp_path / "radar.json"
+    cfg.write_text('{"columns": {"agee": {"psi_drift": 0.5}}}', encoding="utf-8")
+    code, _, err = _run([snapshots["ref"], snapshots["same"], "-c", cfg], capsys)
+    assert code == 2
+    assert "agee" in err
+    code, _, err = _run([snapshots["ref"], snapshots["same"], "-c", tmp_path / "nope.json"], capsys)
+    assert code == 2
+    assert "cannot read" in err

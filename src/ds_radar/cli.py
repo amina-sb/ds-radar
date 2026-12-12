@@ -19,7 +19,9 @@ from pathlib import Path
 import pandas as pd
 
 from ds_radar import __version__
+from ds_radar.binning import ColumnKind
 from ds_radar.compare import Comparison, Status, Thresholds, compare
+from ds_radar.config import Config, read_config
 from ds_radar.readers import align_inferred_dtypes, is_text_format, read_snapshot
 from ds_radar.render import to_markdown, to_text
 from ds_radar.report import to_json
@@ -59,10 +61,20 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("current", help="new snapshot, e.g. today's batch")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
 
+    p.add_argument(
+        "-c",
+        "--config",
+        metavar="FILE",
+        help="JSON file with thresholds and per-column settings; options below add to it",
+    )
+
     g = p.add_argument_group("columns")
     g.add_argument("--ignore", action="append", metavar="COL", help="leave out of every check")
     g.add_argument(
-        "--keys", action="append", metavar="COL", help="columns that identify a row (duplicates)"
+        "--keys",
+        action="append",
+        metavar="COL",
+        help="columns that identify a row, for duplicates (replaces the config's keys)",
     )
     g.add_argument(
         "--categorical", action="append", metavar="COL", help="compare as categorical, e.g. codes"
@@ -77,7 +89,8 @@ def _parser() -> argparse.ArgumentParser:
         "--alpha",
         type=float,
         metavar="P",
-        help=f"significance level that gates every threshold (default: {Thresholds().alpha})",
+        help="significance level that gates every threshold, overrides the config "
+        f"(default: {Thresholds().alpha})",
     )
     g.add_argument(
         "--fail-on",
@@ -115,14 +128,29 @@ def _read(path: str, dates: Sequence[str]) -> pd.DataFrame:
         raise InputError(f"cannot parse {path}: {e}") from None
 
 
+def _config(path: str | None) -> Config:
+    if path is None:
+        return Config()
+    try:
+        return read_config(path)
+    except OSError as e:
+        raise InputError(f"cannot read {path}: {e.strerror or e}") from None
+
+
 def _run(args: argparse.Namespace) -> Comparison:
-    kinds = {c: "categorical" for c in _names(args.categorical)}
+    cfg = _config(args.config)
+    flags: dict[str, ColumnKind] = {}
+    for c in _names(args.categorical):
+        flags[c] = ColumnKind.CATEGORICAL
     for c in _names(args.numeric):
-        if c in kinds:
+        if c in flags:
             raise InputError(f"column {c!r} is given as both --categorical and --numeric")
-        kinds[c] = "numeric"
-    dates = _names(args.dates)
-    thresholds = Thresholds()
+        flags[c] = ColumnKind.NUMERIC
+    kinds = {**cfg.kinds, **flags}
+    ignore = cfg.ignore + [c for c in _names(args.ignore) if c not in cfg.ignore]
+    dates = cfg.dates + [c for c in _names(args.dates) if c not in cfg.dates]
+    keys = _names(args.keys) or cfg.keys
+    thresholds = cfg.thresholds
     if args.alpha is not None:
         thresholds = replace(thresholds, alpha=args.alpha)
 
@@ -130,13 +158,13 @@ def _run(args: argparse.Namespace) -> Comparison:
     current = _read(args.current, dates)
     if is_text_format(args.reference) and is_text_format(args.current):
         reference, current = align_inferred_dtypes(reference, current)
-    keys = _names(args.keys) or None
     return compare(
         reference,
         current,
         thresholds=thresholds,
+        overrides=cfg.overrides,
         kinds=kinds,
-        ignore=_names(args.ignore),
+        ignore=ignore,
         keys=keys,
     )
 
