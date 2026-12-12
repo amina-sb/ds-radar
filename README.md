@@ -105,6 +105,40 @@ constant values. Options:
 Why the defaults are what they are is in [docs/design.md](docs/design.md),
 section 9.
 
+## Command line
+
+```bash
+ds-radar train.csv today.csv                     # text summary, exit 1 on drift
+ds-radar train.parquet today.parquet -o report.md
+ds-radar train.csv today.csv -f json --fail-on warn --dates created_at
+```
+
+The exit status is 0 when the overall status is below `--fail-on` (`drift` by
+default; `warn` or `never` also work), 1 when it is at or above it, and 2 on
+bad arguments or unreadable input, so the command can gate a pipeline step.
+Reports are `text` (only the problems, `-v` for every column), `markdown` or
+`json`; the format follows the `--output` extension unless `-f` is given.
+Parquet input needs `pip install "ds-radar[parquet]"`.
+
+Settings that belong to a pipeline go in a JSON file passed with `--config`:
+
+```json
+{
+  "thresholds": {"alpha": 0.001},
+  "columns": {
+    "age": {"psi_warn": 0.2, "psi_drift": 0.5},
+    "zip_code": {"kind": "categorical"},
+    "comment": {"ignore": true}
+  },
+  "keys": ["order_id"],
+  "dates": ["created_at"]
+}
+```
+
+Command-line `--ignore`, `--dates`, `--categorical` and `--numeric` add to the
+file; `--keys` and `--alpha` replace it. From Python, the same reports come
+from `ds_radar.render.to_text` / `to_markdown` and `ds_radar.report.to_json`.
+
 ## License
 
 MIT

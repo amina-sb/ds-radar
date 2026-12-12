@@ -31,5 +31,21 @@ All notable changes to this project are documented here. The format follows
   distribution checks for datetime and identifier-like columns. Supports
   global `Thresholds`, per-column overrides, forced column kinds, ignored
   columns and key columns for duplicates.
-- `docs/design.md` covering binning, the four drift metrics, schema diff and the
-  quality checks.
+- `ds_radar.report.to_dict` / `to_json`: versioned, NaN-free JSON form of a
+  comparison with capped category lists.
+- `ds_radar.render.to_text` / `to_markdown`: terminal summary and Markdown
+  report, worst columns first.
+- `ds_radar.readers`: CSV/TSV (plain or compressed) and Parquet snapshots,
+  date parsing for named columns, and alignment of `int64` / `float64` types
+  that only differ because of CSV inference.
+- `ds-radar` command with text, Markdown and JSON output, column options and a
+  CI-gate exit status (`--fail-on warn|drift|never`; 2 on bad input).
+- `--config`: JSON file with global thresholds and per-column kind, ignore and
+  threshold overrides.
+- `parquet` optional dependency (`pyarrow`).
+- `docs/design.md` covering binning, the four drift metrics, schema diff, the
+  quality checks, grading, the report formats and the command line.
+
+### Fixed
+
+- Parse errors in a snapshot file now name the file.

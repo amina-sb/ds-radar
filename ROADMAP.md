@@ -30,16 +30,20 @@ Status legend: `[x]` done, `[ ]` planned.
 
 ## Stage 4 - Report and CLI
 
-- [ ] Markdown, JSON and self-contained HTML reports
-- [ ] `ds-radar` command for CSV / Parquet snapshots
-- [ ] CI-gate mode: exit code from the worst status, with `--fail-on`
+- [x] Text, Markdown and JSON reports
+- [ ] Self-contained HTML report
+- [x] `ds-radar` command for CSV / Parquet snapshots
+- [x] CI-gate mode: exit code from the worst status, with `--fail-on`
+- [x] JSON config file for thresholds and per-column settings
 - [ ] Bundled example data and a README quickstart that runs as a test
+- [ ] Release 0.1.0
 
 ## Ideas
 
+- Compare a new JSON report with the previous run's and show which findings
+  are new
 - Detect numeric identifiers (monotone, all distinct) in addition to string ones
 - Weight columns by importance instead of worst-of grading
-
 - Drift on a sample with a confidence interval for very large tables
 - Time-sliced comparison (many snapshots, drift over time)
 - Multivariate drift via a domain classifier
