@@ -196,3 +196,12 @@ def test_numeric_bin_labels_are_right_closed_intervals() -> None:
         ("50 – 75", "(50, 75]"),
         ("> 75", "(75, inf)"),
     ]
+
+
+def test_html_shows_the_value_range_of_numeric_columns() -> None:
+    ref = pd.DataFrame({"income": np.linspace(12_000.0, 360_000.0, 500), "plan": ["a", "b"] * 250})
+    cur = ref.copy()
+    cur.loc[:49, "income"] /= 1_000
+    page = to_html(compare(ref, cur))
+    assert "range: reference 12,000 to 360,000, current 12 to 360,000" in page
+    assert page.count("range: reference") == 1  # not for the categorical column

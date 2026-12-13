@@ -374,6 +374,12 @@ def _column_section(c: ColumnReport, anchor: str) -> str:
             out.append(_values_line("new categories", c.cardinality.new))
         if c.cardinality.vanished:
             out.append(_values_line("vanished categories", c.cardinality.vanished))
+    if c.value_range is not None:
+        r = c.value_range
+        out.append(
+            f"<p>range: reference {_edge(r.reference_min)} to {_edge(r.reference_max)}, "
+            f"current {_edge(r.current_min)} to {_edge(r.current_max)}</p>"
+        )
     if c.bins is not None:
         out.append(_chart(c.column, c.bins))
     out.append("</div></details>")
