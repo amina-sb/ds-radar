@@ -42,6 +42,11 @@ def test_column_entries(drifted_comparison: Comparison) -> None:
     assert plan["cardinality"]["n_new"] == 1
     assert set(plan["drift"]) == {"psi", "chi_square"}
     assert cols["age"]["cardinality"] is None
+    assert plan["range"] is None
+    age_range = cols["age"]["range"]
+    assert age_range["reference_min"] <= age_range["reference_max"]
+    assert age_range["below"] + age_range["above"] >= 0
+    assert 0 <= age_range["p_value"] <= 1
     assert set(cols["age"]["drift"]) == {"psi", "chi_square", "ks"}
     assert cols["age"]["drift"]["ks"]["p_value"] < 0.01
     assert cols["customer_id"]["skipped"].startswith("identifier-like")
@@ -84,3 +89,13 @@ def test_all_missing_column_has_null_shares() -> None:
 )
 def test_scalar_conversion(value: object, expected: object) -> None:
     assert _scalar(value) == expected
+
+
+def test_infinite_range_bounds_become_null() -> None:
+    ref = pd.DataFrame({"x": [1.0, 2.0, 3.0, np.inf] * 10})
+    cur = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0] * 10})
+    entry = to_dict(compare(ref, cur))["columns"][0]["range"]
+    assert entry["reference_max"] is None
+    assert entry["current_max"] == 4.0
+    assert entry["above"] == 0
+    json.dumps(entry, allow_nan=False)

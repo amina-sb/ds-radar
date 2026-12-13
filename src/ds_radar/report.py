@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 from ds_radar.compare import ColumnReport, Comparison, Finding, Status
-from ds_radar.quality import CardinalityChange, DuplicateChange, MissingChange
+from ds_radar.quality import CardinalityChange, DuplicateChange, MissingChange, RangeChange
 
 SCHEMA_VERSION = 1
 
@@ -82,6 +82,19 @@ def _cardinality(c: CardinalityChange, limit: int) -> dict[str, Any]:
     }
 
 
+def _range(r: RangeChange) -> dict[str, Any]:
+    return {
+        "reference_min": _scalar(r.reference_min),
+        "reference_max": _scalar(r.reference_max),
+        "current_min": _scalar(r.current_min),
+        "current_max": _scalar(r.current_max),
+        "below": r.below,
+        "above": r.above,
+        "share": r.share,
+        "p_value": r.p_value,
+    }
+
+
 def _duplicates(d: DuplicateChange) -> dict[str, Any]:
     return {
         "columns": list(d.columns),
@@ -118,6 +131,7 @@ def _column(c: ColumnReport, limit: int) -> dict[str, Any]:
             name: {k: _scalar(v) for k, v in asdict(r).items()} for name, r in c.drift.items()
         },
         "cardinality": None if c.cardinality is None else _cardinality(c.cardinality, limit),
+        "range": None if c.value_range is None else _range(c.value_range),
     }
 
 
