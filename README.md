@@ -5,12 +5,22 @@ scoring batch, yesterday's warehouse extract and today's - and see what moved:
 per-column distribution drift, schema changes, and spikes in missing values or
 cardinality.
 
-> Status: early development, nothing is released yet. See [ROADMAP.md](ROADMAP.md).
+> Status: 0.1.0, the first release. The API and the JSON report format may
+> change before 1.0. See [ROADMAP.md](ROADMAP.md) for what is next and
+> [CHANGELOG.md](CHANGELOG.md) for what changed.
 
-## Install (development)
+## Install
 
 ```bash
-git clone https://github.com/amina-sb/ds-radar
+pip install "ds-radar @ git+https://github.com/amina-sb/ds-radar"
+```
+
+Requires Python 3.10+, NumPy, SciPy and pandas; add `[parquet]` after the
+package name to read Parquet files. To work on the code or run the bundled
+example:
+
+```bash
+git clone https://github.com/amina-sb/ds-radar.git
 cd ds-radar
 pip install -e ".[dev]"
 pytest
