@@ -193,6 +193,64 @@ encoder or one-hot encoder maps all of these rows to an "unknown" bucket, so
 this is closer to the actual impact than the count of new categories - one new
 category holding 20% of rows is worse than fifty that hold 0.1% between them.
 
+### Values outside the reference range
+
+For a numeric column, `range_change` counts the current values strictly below
+the reference minimum or above its maximum and reports their share. It is the
+numeric counterpart of `new_share`: a value no training row came close to is
+extrapolation for most models, and tree models clamp it to the nearest leaf
+without any warning.
+
+It exists because the drift metrics miss the most common way a numeric
+column breaks. A unit error, a missing scaling step or a sentinel such as
+`-999` in a few percent of rows moves those rows far away, but PSI and KS only
+see how much probability mass moved, and a few percent of it is not much
+(section 10, bundled example: 10% of incomes in thousands gives PSI 0.07 and
+KS 0.11). The range check sees exactly those rows.
+
+**Test.** Under no change the `n` reference and `m` current values are
+exchangeable, so the reference values occupy a uniformly random `n`-subset of
+the `N = n + m` ranks of the pooled sample. A current value is outside the
+reference range when its rank is below the lowest or above the highest
+reference rank. Let `K` be the number of such values. If `K = j`, the
+reference ranks span a block of `N - j` consecutive ranks with reference
+values at both ends; the block can start at `j + 1` positions and the other
+`n - 2` reference ranks fill `N - j - 2` interior places, so
+
+```
+P(K = j) = (j + 1) C(N - j - 2, n - 2) / C(N, n)
+```
+
+Summing the tail with the hockey-stick identity `sum_{j >= k} C(N - 2 - j, n - 2)
+= C(N - 1 - k, n - 1)` gives the closed form used for the p-value:
+
+```
+P(K >= k) = [(k + 1) C(N - 1 - k, n - 1) + C(N - 1 - k, n)] / C(N, n)
+```
+
+evaluated in log space with `gammaln`. Its mean is `2m / (n + 1)`, the
+classical result that a new draw falls outside the range of `n` earlier ones
+with probability `2 / (n + 1)` (Wilks, 1941; the count of such exceedances is
+studied in Gumbel & von Schelling, 1950). The test assumes nothing about the
+distribution. Ties can only keep values inside the range, so on discrete
+columns it is conservative. The test suite checks the formula against
+enumeration of every rank set for small `n` and `m`, and its level on samples
+from one distribution.
+
+**Alternatives considered.** Fisher's exact test against a reference count of
+zero, as for new categories, treats the range as fixed, but it comes from the
+reference sample itself. Under no change it rejects about twice as often as
+its level: at `alpha = 0.01` it flags 1.7-2.0% of comparisons for `n = m`
+between 100 and 100,000 (computed from the exact distribution of `K` above). A range widened by a margin (the reference range plus
+10% of its width) would need a margin per column and still says nothing about
+significance. Quantile bands (share below the reference 0.1% quantile) are
+more robust to a single outlier in the reference, but a sentinel or unit error
+lands beyond any band, and the plain range is easier to explain in a report.
+
+**Limitation.** One extreme value in the reference widens the range for good;
+a reference with a stray `1e9` cannot flag anything above it. The bounds are
+in the report so this is visible.
+
 ### Constant columns
 
 A column that varied in the reference and holds one value now is reported on
@@ -243,6 +301,7 @@ significant at `alpha` (default 0.01):
 | `ks` | KS statistic `D` | KS p-value |
 | `missing` | increase in missing rate | Fisher exact test |
 | `new_categories` | share of current rows in unseen categories | Fisher exact test |
+| `out_of_range` | share of current values outside the reference range | exact rank test (section 8) |
 | `duplicates` | increase in duplicate-row rate | Fisher exact test |
 
 Neither half works alone. A p-value on a million-row table flags changes no
@@ -285,6 +344,10 @@ hundreds of rebinnings per column.
   falling missing rate is usually a fix, and when it comes from a new default
   filled in upstream, PSI on the column catches the changed distribution.
 - **Unseen-category share** 1% / 5% of current rows (section 8).
+- **Out-of-range share** 1% / 5% of current values, the same levels as unseen
+  categories. A column that grows by design (an account age, a cumulative
+  count) moves past its reference maximum every batch; give it a per-column
+  override or ignore it.
 - **Duplicate rate** +0.1 / +1 percentage points. Duplicates are rare in a
   healthy table and each one is a double-counted fact, so these are tight.
 
@@ -356,8 +419,9 @@ status (a stable sort), so the top of the output is what needs attention and
 two reports of the same table line up. The text form shows only problems by
 default: on a 200-column table the useful output is the five lines that are
 not `ok`. The Markdown table has fixed PSI, KS and missing-rate columns and
-puts only the other flagged messages (new categories, constant column) in the
-notes; the full list of flagged findings follows per column.
+puts only the other flagged messages (new categories, out-of-range values,
+constant column) in the notes; the full list of flagged findings follows per
+column.
 
 ### HTML
 
@@ -380,6 +444,12 @@ Horizontal bars because category labels are long and bins are ordered top to
 bottom. Bars are scaled to the largest share shown, with no logarithmic axis:
 the question is "which bins moved", and a log axis would exaggerate tiny bins
 that PSI's smoothing already handles.
+
+The outer bins of a numeric chart are open-ended, so the chart shows that
+values moved past the reference's extremes but not how far. Each numeric
+column therefore also gets a line with the minimum and maximum of both
+snapshots: an income column whose current minimum is 12 against a reference
+minimum of 12,000 explains itself.
 
 A categorical chart shows at most 15 bins, the categories with the largest
 share in either snapshot, in the binning order (reference frequency, then new
@@ -454,9 +524,11 @@ cannot drift from the code that documents them.
 The changes are ones that reach production pipelines: a unit change from one
 source, an enrichment call that times out, a new form option, retried
 writes. Their sizes were chosen so that each check fires, and building the
-example showed where that stops (next section): a unit error in 10% of
-`annual_income` gives PSI 0.07 and KS 0.11, below both warn levels, and at 5%
-it is invisible. The example uses 22% (PSI 0.27, KS 0.22).
+example showed where that stops: a unit error in 10% of `annual_income` gives
+PSI 0.07 and KS 0.11, below both warn levels, and at 5% the drift metrics do
+not see it. The example uses 22% (PSI 0.27, KS 0.22). This is what the range
+check (section 8) was added for; it grades the example's 22% of incomes below
+October's lowest as drift, and would grade 5% the same way.
 
 ## 11. Known limitations
 
@@ -471,12 +543,12 @@ it is invisible. The example uses 22% (PSI 0.27, KS 0.22).
   comparison; use `overrides` or `ignore` for columns that are expected to move.
 - The identifier heuristic misses IDs with repeated values (a customer ID in an
   orders table) and numeric keys; both need `ignore`.
-- Drift metrics measure how much of the distribution moved, not where to. A
-  unit error in a small share of rows moves those rows far out of the
-  reference range but only shifts a few percent of the mass, so PSI and KS
-  stay low (see the bundled example above). A range check (share of current
-  values outside the reference's observed range) would catch it directly and
-  is listed under Ideas.
+- Drift metrics measure how much of the distribution moved, not where to.
+  The range check covers values that leave the reference range; a unit error
+  that keeps values inside it (a share of rows multiplied by 2) is only seen
+  once it moves enough mass for PSI or KS.
+- The range check uses the reference minimum and maximum, so a single extreme
+  value in the reference masks everything up to it.
 - The CLI reads both snapshots fully into memory. Tables that do not fit need
   to be sampled before the comparison.
 
@@ -486,9 +558,13 @@ it is invisible. The example uses 22% (PSI 0.27, KS 0.22).
   tests. *Biometrics*, 10(4), 417-451.
 - Endres, D. M., & Schindelin, J. E. (2003). A new metric for probability
   distributions. *IEEE Transactions on Information Theory*, 49(7), 1858-1860.
+- Gumbel, E. J., & von Schelling, H. (1950). The distribution of the number
+  of exceedances. *Annals of Mathematical Statistics*, 21(2), 247-262.
 - Lin, J. (1991). Divergence measures based on the Shannon entropy. *IEEE
   Transactions on Information Theory*, 37(1), 145-151.
 - Siddiqi, N. (2006). *Credit Risk Scorecards: Developing and Implementing
   Intelligent Credit Scoring*. Wiley.
+- Wilks, S. S. (1941). Determination of sample sizes for setting tolerance
+  limits. *Annals of Mathematical Statistics*, 12(1), 91-96.
 - Yurdakul, B. (2018). *Statistical properties of population stability index*.
   Dissertation, Western Michigan University.

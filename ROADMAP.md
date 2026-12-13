@@ -40,13 +40,16 @@ Status legend: `[x]` done, `[ ]` planned.
 - [x] Bundled example data and a README quickstart that runs as a test
 - [x] Release 0.1.0
 
+## After 0.1.0
+
+- [x] Out-of-range check for numeric columns: share of current values outside
+      the reference's minimum and maximum, with an exact rank test, graded like
+      the new-category share (catches unit errors PSI and KS miss)
+- [ ] Compare a new JSON report with the previous run's and show which findings
+      are new
+
 ## Ideas
 
-- Out-of-range check for numeric columns: share of current values below the
-  reference minimum or above its maximum, graded like the new-category share.
-  PSI and KS miss a unit error in a small share of rows (docs/design.md, 11)
-- Compare a new JSON report with the previous run's and show which findings
-  are new
 - Detect numeric identifiers (monotone, all distinct) in addition to string ones
 - Weight columns by importance instead of worst-of grading
 - Drift on a sample with a confidence interval for very large tables

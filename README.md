@@ -2,8 +2,8 @@
 
 Compare two snapshots of a dataset - last week's training data and today's
 scoring batch, yesterday's warehouse extract and today's - and see what moved:
-per-column distribution drift, schema changes, and spikes in missing values or
-cardinality.
+per-column distribution drift, schema changes, values outside the range the
+reference covered, and spikes in missing values or cardinality.
 
 > Status: 0.1.0, the first release. The API and the JSON report format may
 > change before 1.0. See [ROADMAP.md](ROADMAP.md) for what is next and
@@ -108,9 +108,18 @@ closed-form values the tests check against are in [docs/design.md](docs/design.m
 ## Compare two snapshots
 
 `compare` runs every check on two data frames and grades each finding `ok`,
-`warn` or `drift`. A size-type finding (PSI, KS, a jump in missing values or
-duplicates) is only raised when its test is also significant, so small
-snapshots do not produce alarms from sampling noise.
+`warn` or `drift`:
+
+| Scope | Checks |
+| --- | --- |
+| table | added / removed / retyped columns, duplicate rows |
+| every column | missing-value rate, collapse to a single value |
+| numeric column | PSI, KS, share of values outside the reference range |
+| categorical column | PSI, share of rows in categories the reference never had |
+
+A size-type finding (PSI, KS, a jump in missing values or duplicates, a share
+of new categories or out-of-range values) is only raised when its test is also
+significant, so small snapshots do not produce alarms from sampling noise.
 
 ```python
 import numpy as np

@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `ds_radar.quality.range_change`: share of current values below the reference
+  minimum or above its maximum, with an exact distribution-free p-value
+  (`outside_range_p_value`).
+- `compare` grades it for numeric columns as the `out_of_range` check
+  (`Thresholds.out_of_range_warn` / `out_of_range_drift`, 1% / 5%);
+  `ColumnReport.value_range` holds the result.
+- The JSON report has a `range` object per column, and the HTML report shows
+  both snapshots' minimum and maximum for numeric columns.
+
 ## [0.1.0] - 2026-12-12
 
 First release: the MVP (stages 1-4 of the roadmap).
