@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike
-from scipy import stats
+from scipy import special, stats
 
 
 def _rate_p_value(k_ref: int, n_ref: int, k_cur: int, n_cur: int) -> float:
@@ -98,6 +99,104 @@ def cardinality_change(reference: ArrayLike, current: ArrayLike) -> CardinalityC
         vanished=list(vanished.index),
         new_share=n_new / n_cur,
         p_value=_rate_p_value(0, n_ref, n_new, n_cur),
+    )
+
+
+def _log_comb(n: int, k: int) -> float:
+    if k < 0 or k > n:
+        return -np.inf
+    return float(special.gammaln(n + 1) - special.gammaln(k + 1) - special.gammaln(n - k + 1))
+
+
+def outside_range_p_value(k: int, n_reference: int, n_current: int) -> float:
+    """P(at least ``k`` of ``n_current`` values fall outside the range of ``n_reference``)
+    when all values are exchangeable draws from one continuous distribution.
+
+    The reference values take ``n`` of the ``N = n + m`` ranks of the pooled
+    sample uniformly at random, and a current value is outside the reference
+    range exactly when its rank is below the lowest or above the highest
+    reference rank. Counting the rank sets for each number of such values and
+    summing the tail gives
+
+        P(K >= k) = [(k + 1) C(N - 1 - k, n - 1) + C(N - 1 - k, n)] / C(N, n).
+
+    No distributional assumption is needed beyond exchangeability. Ties (any
+    discrete column) can only keep values inside the range, so the test is
+    conservative for them.
+    """
+    n, m = n_reference, n_current
+    if n < 1 or m < 1:
+        raise ValueError("both snapshots need at least one value")
+    if not 0 <= k <= m:
+        raise ValueError(f"k must be in [0, {m}], got {k}")
+    if k == 0:
+        return 1.0
+    total = n + m
+    log_tail = np.logaddexp(
+        np.log(k + 1) + _log_comb(total - 1 - k, n - 1), _log_comb(total - 1 - k, n)
+    )
+    return float(min(1.0, np.exp(log_tail - _log_comb(total, n))))
+
+
+@dataclass(frozen=True)
+class RangeChange:
+    """Current values outside the range the reference covered.
+
+    ``below`` and ``above`` count non-missing current values strictly below
+    the reference minimum and above its maximum. ``p_value`` is
+    :func:`outside_range_p_value`: under no change, ``m`` new draws land
+    outside the range of ``n`` old ones about ``2m / (n + 1)`` times, so a
+    small reference leaves room by chance and a large one does not.
+    """
+
+    n_reference: int
+    n_current: int
+    reference_min: float
+    reference_max: float
+    current_min: float
+    current_max: float
+    below: int
+    above: int
+    p_value: float
+
+    @property
+    def share_below(self) -> float:
+        return self.below / self.n_current
+
+    @property
+    def share_above(self) -> float:
+        return self.above / self.n_current
+
+    @property
+    def share(self) -> float:
+        """Share of non-missing current values outside the reference range."""
+        return (self.below + self.above) / self.n_current
+
+
+def range_change(reference: ArrayLike, current: ArrayLike) -> RangeChange:
+    """Compare a numeric column's current values with the range of its reference.
+
+    A unit error or a broken scaling step in a few percent of rows moves
+    those rows far outside the reference range but shifts little of the
+    distribution's mass, so PSI and KS stay low. This check measures it
+    directly. Infinite values are ordinary extreme values here.
+    """
+    ref = pd.Series(reference).dropna().to_numpy(dtype=float)
+    cur = pd.Series(current).dropna().to_numpy(dtype=float)
+    if ref.size == 0 or cur.size == 0:
+        raise ValueError("both snapshots need at least one non-missing value")
+    lo, hi = float(ref.min()), float(ref.max())
+    below, above = int((cur < lo).sum()), int((cur > hi).sum())
+    return RangeChange(
+        n_reference=ref.size,
+        n_current=cur.size,
+        reference_min=lo,
+        reference_max=hi,
+        current_min=float(cur.min()),
+        current_max=float(cur.max()),
+        below=below,
+        above=above,
+        p_value=outside_range_p_value(below + above, ref.size, cur.size),
     )
 
 

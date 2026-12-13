@@ -1,12 +1,18 @@
+import itertools
+from math import comb
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from ds_radar.metrics import psi
 from ds_radar.quality import (
     cardinality_change,
     constant_change,
     duplicate_change,
     missing_change,
+    outside_range_p_value,
+    range_change,
 )
 
 
@@ -150,3 +156,67 @@ def test_duplicate_change_validates_input() -> None:
         duplicate_change(df, pd.DataFrame({"b": [1]}))
     with pytest.raises(ValueError, match="at least one row"):
         duplicate_change(df.iloc[:0], df)
+
+
+@pytest.mark.parametrize(("n", "m"), [(1, 3), (2, 1), (3, 4), (5, 5), (6, 2)])
+def test_outside_range_p_value_matches_rank_enumeration(n: int, m: int) -> None:
+    total = n + m
+    counts = [0] * (m + 1)
+    for ranks in itertools.combinations(range(total), n):
+        counts[ranks[0] + total - 1 - ranks[-1]] += 1
+    for k in range(m + 1):
+        expected = sum(counts[k:]) / comb(total, n)
+        assert outside_range_p_value(k, n, m) == pytest.approx(expected, abs=1e-12)
+
+
+def test_outside_range_p_value_edge_cases() -> None:
+    assert outside_range_p_value(0, 1_000_000, 1_000_000) == 1.0
+    assert outside_range_p_value(7, 1, 7) == pytest.approx(1.0)
+    assert 0 < outside_range_p_value(60, 100_000, 100_000) < 1e-10
+    assert outside_range_p_value(5_000, 10_000_000, 10_000_000) < 1e-300
+    with pytest.raises(ValueError, match="k must be"):
+        outside_range_p_value(4, 10, 3)
+    with pytest.raises(ValueError, match="at least one value"):
+        outside_range_p_value(0, 0, 3)
+
+
+def test_outside_range_test_holds_its_level_under_no_change() -> None:
+    rng = np.random.default_rng(3)
+    p = np.array(
+        [range_change(rng.normal(size=200), rng.normal(size=300)).p_value for _ in range(2_000)]
+    )
+    assert np.mean(p < 0.05) <= 0.06
+    assert np.mean(p < 0.01) <= 0.015
+
+
+def test_range_change_counts_values_below_and_above() -> None:
+    res = range_change([1.0, 2.0, np.nan, 5.0], [0.5, 1.0, 3.0, 5.0, 6.0, 7.0, None])
+    assert (res.reference_min, res.reference_max) == (1.0, 5.0)
+    assert (res.current_min, res.current_max) == (0.5, 7.0)
+    assert (res.below, res.above) == (1, 2)
+    assert res.n_reference == 3 and res.n_current == 6
+    assert res.share == pytest.approx(0.5)
+    assert res.share_below == pytest.approx(1 / 6)
+
+
+def test_range_change_reads_nullable_integers() -> None:
+    ref = pd.array([300, 500, None, 850], dtype="Int64")
+    cur = pd.array([None, 299, 600], dtype="Int64")
+    res = range_change(ref, cur)
+    assert (res.below, res.above, res.n_current) == (1, 0, 2)
+
+
+def test_range_change_needs_values_in_both_snapshots() -> None:
+    with pytest.raises(ValueError, match="non-missing"):
+        range_change([np.nan, np.nan], [1.0])
+
+
+def test_unit_error_in_few_rows_is_out_of_range_but_barely_moves_psi() -> None:
+    rng = np.random.default_rng(8)
+    ref = rng.lognormal(11.0, 0.5, 5_000)
+    cur = rng.lognormal(11.0, 0.5, 5_000)
+    cur[:250] /= 1_000  # 5% of rows reported in thousands
+    res = range_change(ref, cur)
+    assert res.share_below == pytest.approx(0.05, abs=0.002)
+    assert res.p_value < 1e-50
+    assert psi(ref, cur).statistic < 0.1
