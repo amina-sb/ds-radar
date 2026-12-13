@@ -5,6 +5,8 @@ answers: *did anything change that should stop this pipeline?*
 
 Status legend: `[x]` done, `[ ]` planned.
 
+**Released:** 0.1.0 completes the MVP (stages 1-4).
+
 ## Stage 1 - Drift metrics (done)
 
 - [x] Shared binning: reference-quantile bins for numeric columns, frequency
@@ -28,7 +30,7 @@ Status legend: `[x]` done, `[ ]` planned.
 - [x] Configurable thresholds and per-column overrides
 - [x] End-to-end tests on generated snapshots with known, injected drift
 
-## Stage 4 - Report and CLI
+## Stage 4 - Report and CLI (done)
 
 - [x] Text, Markdown and JSON reports
 - [x] Self-contained HTML report
@@ -36,7 +38,7 @@ Status legend: `[x]` done, `[ ]` planned.
 - [x] CI-gate mode: exit code from the worst status, with `--fail-on`
 - [x] JSON config file for thresholds and per-column settings
 - [x] Bundled example data and a README quickstart that runs as a test
-- [ ] Release 0.1.0
+- [x] Release 0.1.0
 
 ## Ideas
 

@@ -10,7 +10,7 @@ from ds_radar.metrics import (
     psi,
 )
 
-__version__ = "0.0.1"
+__version__ = "0.1.0"
 
 __all__ = [
     "BinnedCounts",

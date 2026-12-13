@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-12
+
+First release: the MVP (stages 1-4 of the roadmap).
+
 ### Added
 
 - Project skeleton: `src/` layout, `pyproject.toml`, MIT license, GitHub Actions CI with
@@ -57,3 +61,6 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - Parse errors in a snapshot file now name the file.
+
+[Unreleased]: https://github.com/amina-sb/ds-radar/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/amina-sb/ds-radar/releases/tag/v0.1.0
