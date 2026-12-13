@@ -28,10 +28,12 @@ from ds_radar.quality import (
     ConstantChange,
     DuplicateChange,
     MissingChange,
+    RangeChange,
     cardinality_change,
     constant_change,
     duplicate_change,
     missing_change,
+    range_change,
 )
 from ds_radar.schema import SchemaDiff, schema_diff
 
@@ -61,6 +63,9 @@ class Thresholds:
     statistics that a shift of the mean of a normal column produces at those
     PSI levels (see docs/design.md), so both metrics grade a location shift
     alike. Rate thresholds are absolute changes: 0.02 is two percentage points.
+    The out-of-range levels are shares of current values, like the new-category
+    levels: a numeric value outside the reference range is what an unseen
+    category is to a categorical column.
     """
 
     psi_warn: float = 0.1
@@ -71,6 +76,8 @@ class Thresholds:
     missing_drift: float = 0.10
     new_share_warn: float = 0.01
     new_share_drift: float = 0.05
+    out_of_range_warn: float = 0.01
+    out_of_range_drift: float = 0.05
     duplicate_warn: float = 0.001
     duplicate_drift: float = 0.01
     alpha: float = 0.01
@@ -82,6 +89,7 @@ class Thresholds:
             ("ks", self.ks_warn, self.ks_drift),
             ("missing", self.missing_warn, self.missing_drift),
             ("new_share", self.new_share_warn, self.new_share_drift),
+            ("out_of_range", self.out_of_range_warn, self.out_of_range_drift),
             ("duplicate", self.duplicate_warn, self.duplicate_drift),
         ]
         for name, warn, drift in pairs:
@@ -125,7 +133,8 @@ class ColumnReport:
     be compared (no non-missing values in a snapshot, or its kind changed) or
     was skipped; ``skipped`` then says why distribution checks were not run.
     ``bins`` holds the counts PSI and the chi-square test were computed from,
-    under the same conditions as ``drift``.
+    under the same conditions as ``drift``. Numeric columns have
+    ``value_range`` and categorical ones ``cardinality``.
     """
 
     column: str
@@ -137,6 +146,7 @@ class ColumnReport:
     cardinality: CardinalityChange | None = None
     skipped: str | None = None
     bins: BinnedCounts | None = None
+    value_range: RangeChange | None = None
 
     @property
     def status(self) -> Status:
@@ -177,6 +187,22 @@ def _schema_findings(diff: SchemaDiff) -> list[Finding]:
         msg = f"column {ch.column!r} changed type {ch.reference} -> {ch.current}"
         out.append(Finding("dtype_change", status, msg))
     return out
+
+
+def _share(x: float) -> str:
+    """A share as a percentage that does not round a nonzero count to 0.0%."""
+    text = f"{x:.1%}"
+    return "<0.1%" if text == "0.0%" and x > 0 else text
+
+
+def _range_message(r: RangeChange) -> str:
+    if r.above == 0:
+        where = f"{_share(r.share_below)} below"
+    elif r.below == 0:
+        where = f"{_share(r.share_above)} above"
+    else:
+        where = f"{_share(r.share_below)} below and {_share(r.share_above)} above"
+    return f"{where} the reference range{_p(r.p_value)}"
 
 
 def _duplicate_finding(d: DuplicateChange, t: Thresholds) -> Finding:
@@ -255,20 +281,23 @@ def _compare_column(
     status = _grade(value, t.psi_warn, t.psi_drift, chi_p, t.alpha)
     findings.append(Finding("psi", status, f"PSI {value:.3f}{_p(chi_p)}", value))
 
-    card = None
+    card = vr = None
     if kind is ColumnKind.NUMERIC:
         ks = drift["ks"] = ks_test(ref, cur)
         status = _grade(ks.statistic, t.ks_warn, t.ks_drift, ks.p_value, t.alpha)
         findings.append(
             Finding("ks", status, f"KS {ks.statistic:.3f}{_p(ks.p_value)}", ks.statistic)
         )
+        vr = range_change(ref, cur)
+        status = _grade(vr.share, t.out_of_range_warn, t.out_of_range_drift, vr.p_value, t.alpha)
+        findings.append(Finding("out_of_range", status, _range_message(vr), vr.share))
     else:
         card = cardinality_change(ref, cur)
         status = _grade(card.new_share, t.new_share_warn, t.new_share_drift, card.p_value, t.alpha)
         noun = "category" if len(card.new) == 1 else "categories"
         msg = f"{len(card.new)} new {noun}, {card.new_share:.1%} of rows{_p(card.p_value)}"
         findings.append(Finding("new_categories", status, msg, card.new_share))
-    return ColumnReport(name, kind, findings, miss, const, drift, card, bins=bins)
+    return ColumnReport(name, kind, findings, miss, const, drift, card, bins=bins, value_range=vr)
 
 
 ThresholdOverride = Thresholds | Mapping[str, Any]

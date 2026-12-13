@@ -50,7 +50,7 @@ rows: 3000 reference, 3045 current; 4 of 9 columns flagged (2 drift, 2 warn), 2 
 
 (table)          drift  duplicate rows 0.00% -> 1.48%, p<0.001
 employment_type  drift  PSI 0.291, p<0.001; 1 new category, 4.7% of rows, p<0.001
-annual_income    drift  PSI 0.271, p<0.001; KS 0.223, p<0.001
+annual_income    drift  PSI 0.271, p<0.001; KS 0.223, p<0.001; 22.2% below the reference range, p<0.001
 channel          warn   PSI 0.130, p<0.001
 credit_score     warn   missing 2.1% -> 10.2%, p<0.001
 ```
@@ -59,7 +59,8 @@ The command exits with status 1 because the overall status is `drift`, so in a
 pipeline the scoring step would stop here. Each line is one of the injected
 changes: retried submissions show up as duplicate `application_id`s; the new
 category moves `employment_type`; the incomes in thousands pile up in the
-lowest income bin (PSI and KS both above their drift levels); the partner
+lowest income bin (PSI and KS both above their drift levels), and 22% of
+November's incomes are below the lowest one in October; the partner
 channel's growth is a moderate shift in `channel`; and the bureau timeouts
 raise the missing rate of `credit_score` by eight points while the scores that
 are present keep their distribution. `application_id` and `submitted_at` are

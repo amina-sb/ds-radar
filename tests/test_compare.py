@@ -21,7 +21,7 @@ def test_identical_distributions_are_ok() -> None:
     res = compare(_frame(rng, 5_000), _frame(rng, 5_000))
     assert res.status is Status.OK
     assert res.flagged() == []
-    assert [f.check for f in res.column("age").findings] == ["missing", "psi", "ks"]
+    assert [f.check for f in res.column("age").findings] == ["missing", "psi", "ks", "out_of_range"]
     assert [f.check for f in res.column("plan").findings] == ["missing", "psi", "new_categories"]
 
 
@@ -255,3 +255,37 @@ def test_configuration_typos_raise() -> None:
         compare(df, df, kinds={"b": "numeric"})
     with pytest.raises(ValueError, match="cannot also be ignored"):
         compare(df.assign(k=1), df.assign(k=1), keys=["k"], ignore=["k"])
+
+
+def test_unit_error_in_a_few_rows_is_graded_by_the_range_check() -> None:
+    rng = np.random.default_rng(21)
+    ref = pd.DataFrame({"income": rng.lognormal(11.0, 0.5, 4_000)})
+    cur = pd.DataFrame({"income": rng.lognormal(11.0, 0.5, 4_000)})
+    cur.loc[:239, "income"] /= 1_000  # 6% of rows in thousands
+    c = compare(ref, cur).column("income")
+    status = {f.check: f.status for f in c.findings}
+    assert status["psi"] is Status.OK and status["ks"] is Status.OK
+    assert status["out_of_range"] is Status.DRIFT
+    assert c.value_range is not None and c.value_range.below >= 240
+    assert c.cardinality is None
+    message = next(f.message for f in c.findings if f.check == "out_of_range")
+    assert message.startswith("6.0% below and <0.1% above the reference range")
+
+    relaxed = compare(ref, cur, overrides={"income": {"out_of_range_drift": 0.1}})
+    assert relaxed.column("income").status is Status.WARN
+
+
+def test_range_check_needs_significance_on_small_snapshots() -> None:
+    ref = pd.DataFrame({"x": np.arange(20, dtype=float)})
+    cur = pd.DataFrame({"x": np.r_[np.arange(1, 20, dtype=float), 25.0]})
+    c = compare(ref, cur).column("x")
+    finding = next(f for f in c.findings if f.check == "out_of_range")
+    assert finding.value == pytest.approx(0.05)
+    assert finding.status is Status.OK  # one new maximum in 20 draws is not evidence
+
+
+def test_categorical_columns_have_no_range_check() -> None:
+    rng = np.random.default_rng(2)
+    c = compare(_frame(rng, 500), _frame(rng, 500)).column("plan")
+    assert c.value_range is None
+    assert "out_of_range" not in {f.check for f in c.findings}
