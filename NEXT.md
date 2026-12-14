@@ -1,7 +1,7 @@
 # Next project
 
-`ds-radar` has one stage left (reports, CLI, first release). Three candidates
-for the project after it. Status: **awaiting a decision**; the chosen one will
+`ds-radar` 0.1.0 completes its MVP and `backtest-audit` is in its post-MVP
+stage (compiled core). Three candidates for the next project. Status: **awaiting a decision**; the chosen one will
 be recorded here as `Approved: <repo name>` once its repository exists.
 
 ## 1. `lob-engine` - C++20 limit order book and matching engine
