@@ -45,8 +45,10 @@ Status legend: `[x]` done, `[ ]` planned.
 - [x] Out-of-range check for numeric columns: share of current values outside
       the reference's minimum and maximum, with an exact rank test, graded like
       the new-category share (catches unit errors PSI and KS miss)
-- [ ] Compare a new JSON report with the previous run's and show which findings
-      are new
+- [x] Compare a new JSON report with the previous run's: `diff_reports` labels
+      findings new / worse / unchanged / better / resolved
+- [ ] CLI: `--previous report.json`, a "since the previous run" section in the
+      text, Markdown and HTML reports, and `--fail-on-new` to gate on regressions only
 
 ## Ideas
 

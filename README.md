@@ -166,6 +166,48 @@ constant values. Options:
 Why the defaults are what they are is in [docs/design.md](docs/design.md),
 section 9.
 
+## Compare with the previous run
+
+A pipeline that checks every batch against the same reference sees accepted,
+known problems on every run. `diff_reports` compares a JSON report with the
+previous run's and labels each finding `new`, `worse`, `unchanged`, `better`
+or `resolved`, so a gate can fail on what changed:
+
+```python
+import numpy as np
+import pandas as pd
+from ds_radar import Change, compare, diff_reports
+from ds_radar.report import to_dict
+
+rng = np.random.default_rng(2)
+
+
+def batch(n, spend_scale=1.0):
+    return pd.DataFrame(
+        {
+            "age": rng.normal(40, 10, n),
+            "spend": rng.lognormal(3, 1, n) * spend_scale,
+            "plan": rng.choice(["free", "pro"], n, p=[0.8, 0.2]),
+        }
+    )
+
+
+ref = batch(5_000)
+monday = batch(5_000).drop(columns="plan")  # known: plan was dropped upstream
+tuesday = batch(5_000, spend_scale=100.0).drop(columns="plan")  # new: spend in cents
+
+previous = to_dict(compare(ref, monday))  # in a pipeline: read_report("monday.json")
+diff = diff_reports(previous, to_dict(compare(ref, tuesday)))
+for c in diff.changes:
+    print(f"{c.change.value:<10} {c.column:<6} {c.check:<15} {c.message}")
+print("fail on:", diff.regression_status().value)
+assert {c.column for c in diff.of(Change.NEW)} == {"spend"}
+```
+
+Findings are matched by column and check, from the stored JSON alone, so the
+previous snapshot is not needed. Design notes are in
+[docs/design.md](docs/design.md), section 10.
+
 ## Command line
 
 ```bash

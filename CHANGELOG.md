@@ -16,6 +16,12 @@ All notable changes to this project are documented here. The format follows
   `ColumnReport.value_range` holds the result.
 - The JSON report has a `range` object per column, and the HTML report shows
   both snapshots' minimum and maximum for numeric columns.
+- `ds_radar.diff_reports(previous, current)`: classifies every finding of two JSON
+  reports as new, worse, unchanged, better or resolved; `ReportDiff.regression_status()`
+  is the worst status among new and worsened findings. `read_report` loads and checks
+  a stored report.
+- Table findings name their column (`Finding.column`, `column` in the JSON
+  `table_findings` entries; `null` for duplicates).
 
 ## [0.1.0] - 2026-12-12
 

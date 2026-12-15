@@ -516,6 +516,49 @@ config. `--keys` and `--alpha` replace the file's value instead: a key is a set
 of columns that identifies a row together, and a union of two such sets is a
 different key.
 
+### Comparing with the previous run (`history.py`)
+
+A pipeline that compares every batch with the same reference reports a known,
+accepted problem (a column that was removed upstream months ago) on every run.
+If the gate fails on the overall status, it either fails forever or gets
+`--fail-on never`, and then a new problem goes unnoticed. `diff_reports`
+compares the current JSON report with the previous run's and labels every
+finding that is not `ok` in either: `new` (absent or `ok` before), `worse`
+(`warn` to `drift`), `unchanged`, `better` and `resolved`.
+`regression_status()` is the worst current status among new and worsened
+findings, i.e. what a gate should fail on if each problem should stop the
+pipeline once.
+
+Choices:
+
+- **Input is the stored JSON, not two `Comparison` objects.** The previous
+  snapshot is usually gone by the next run; its report is the artifact a CI
+  job keeps. This is what the stable JSON layout (above) is for, and why the
+  diff checks `schema_version` and refuses reports of another version
+  instead of guessing.
+- **Identity is (column, check).** Within a column every check runs at most
+  once. Table-level findings use the column they are about (schema changes)
+  or no column (duplicates). The finding's value and message are not part of
+  the identity: a PSI that moves from 0.30 to 0.45 is the same problem,
+  still at `drift`, and is reported `unchanged`. A comparison that wants to
+  track the size of a known problem can read both reports' values.
+- **Absent counts as `ok`.** A finding is absent when its column did not
+  exist, was not comparable (a check needs data in both snapshots) or was
+  skipped. Treating that as `ok` means a column whose checks stop running
+  shows up as `resolved` rather than vanishing from the diff, and a new
+  column's problems show up as `new`.
+- **0.1.0 reports.** Their schema findings do not name the column, so the
+  diff identifies them by message. Matching them by parsing the message
+  would work for today's wording and break silently when it changes; a
+  report pair that mixes versions shows such a finding as resolved plus new
+  once, which is visible and harmless.
+
+Alternatives considered: keying findings by message (changes whenever the
+value does), and storing a separate state file of acknowledged findings.
+The latter would let a user silence one finding explicitly, but adds a
+second artifact to keep consistent with the report; the previous report
+already says what was known.
+
 ### Bundled example
 
 `examples/` holds two generated extracts of a loan-applications table rather
