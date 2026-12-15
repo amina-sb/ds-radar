@@ -411,6 +411,10 @@ known keys keeps working.
   that is as large as the data is not a report.
 - Category values that are not JSON types (a `Decimal`, a tuple) are written
   with `str`; timestamps use ISO 8601.
+- Each entry of `table_findings` names the column it is about in `column`
+  (`null` for the duplicate-row check), so a schema change can be matched
+  across reports without parsing its message. Added after 0.1.0, within
+  schema version 1; reports written by 0.1.0 lack the field.
 
 ### Text and Markdown
 

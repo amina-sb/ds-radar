@@ -58,6 +58,10 @@ def _finding(f: Finding) -> dict[str, Any]:
     }
 
 
+def _table_finding(f: Finding) -> dict[str, Any]:
+    return {**_finding(f), "column": f.column}
+
+
 def _missing(m: MissingChange) -> dict[str, Any]:
     return {
         "rate_reference": m.rate_reference,
@@ -165,7 +169,7 @@ def to_dict(comparison: Comparison, *, max_values: int = MAX_LISTED_VALUES) -> d
             "dtype_changes": [asdict(ch) for ch in schema.dtype_changes],
         },
         "duplicates": _duplicates(comparison.duplicates),
-        "table_findings": [_finding(f) for f in comparison.table_findings],
+        "table_findings": [_table_finding(f) for f in comparison.table_findings],
         "columns": [_column(c, max_values) for c in comparison.columns],
         "ignored": list(comparison.ignored),
         "thresholds": asdict(comparison.thresholds),

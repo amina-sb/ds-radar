@@ -101,12 +101,17 @@ class Thresholds:
 
 @dataclass(frozen=True)
 class Finding:
-    """One graded check. ``value`` is the number the thresholds were applied to."""
+    """One graded check. ``value`` is the number the thresholds were applied to.
+
+    ``column`` names the column a table-level finding is about (schema
+    changes); findings in a :class:`ColumnReport` leave it unset.
+    """
 
     check: str
     status: Status
     message: str
     value: float | None = None
+    column: str | None = None
 
 
 def _grade(value: float, warn: float, drift: float, p_value: float | None, alpha: float) -> Status:
@@ -179,13 +184,17 @@ class Comparison:
 
 def _schema_findings(diff: SchemaDiff) -> list[Finding]:
     out = [
-        Finding("removed_column", Status.DRIFT, f"column {c!r} was removed") for c in diff.removed
+        Finding("removed_column", Status.DRIFT, f"column {c!r} was removed", column=c)
+        for c in diff.removed
     ]
-    out += [Finding("added_column", Status.WARN, f"column {c!r} was added") for c in diff.added]
+    out += [
+        Finding("added_column", Status.WARN, f"column {c!r} was added", column=c)
+        for c in diff.added
+    ]
     for ch in diff.dtype_changes:
         status = Status.DRIFT if ch.kind_changed else Status.WARN
         msg = f"column {ch.column!r} changed type {ch.reference} -> {ch.current}"
-        out.append(Finding("dtype_change", status, msg))
+        out.append(Finding("dtype_change", status, msg, column=ch.column))
     return out
 
 

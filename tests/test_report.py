@@ -34,6 +34,12 @@ def test_summary_matches_the_comparison(drifted_comparison: Comparison) -> None:
     assert {f["check"] for f in data["table_findings"]} == {"removed_column", "duplicates"}
 
 
+def test_table_findings_name_their_column(drifted_comparison: Comparison) -> None:
+    by_check = {f["check"]: f for f in to_dict(drifted_comparison)["table_findings"]}
+    assert by_check["removed_column"]["column"] == "legacy_flag"
+    assert by_check["duplicates"]["column"] is None
+
+
 def test_column_entries(drifted_comparison: Comparison) -> None:
     cols = {c["column"]: c for c in to_dict(drifted_comparison)["columns"]}
     plan = cols["plan"]
