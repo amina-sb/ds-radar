@@ -27,8 +27,9 @@ def _counts(comparison: Comparison) -> str:
     n = len(comparison.columns)
     parts = [f"{len(flagged)} of {n} column{'' if n == 1 else 's'} flagged"]
     by_status = [
-        f"{sum(c.status is s for c in comparison.columns)} {s.value}"
+        f"{n} {s.value}"
         for s in (Status.DRIFT, Status.WARN)
+        if (n := sum(c.status is s for c in comparison.columns))
     ]
     if flagged:
         parts[0] += f" ({', '.join(by_status)})"

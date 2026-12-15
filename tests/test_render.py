@@ -74,6 +74,7 @@ def test_text_opens_with_the_changes_since_the_previous_report(
 ) -> None:
     current, diff = next_batch
     lines = to_text(current, diff=diff).splitlines()
+    assert lines[1].endswith("5 of 10 columns flagged (5 drift), 2 skipped")
     assert lines[2] == (
         "since the previous report (DRIFT): 3 new, 2 worse, 7 unchanged, 2 resolved"
     )
