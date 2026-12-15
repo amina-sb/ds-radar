@@ -8,7 +8,8 @@ stop a pipeline:
 * ``2`` - bad arguments or unreadable input
 
 With ``--previous``, the report starts with what changed since the previous
-run's JSON report.
+run's JSON report, and ``--fail-on-new`` applies ``--fail-on`` to the new and
+worsened findings only, so a known problem stops the pipeline once.
 """
 
 from __future__ import annotations
@@ -65,7 +66,8 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Snapshots are CSV/TSV (optionally compressed) or Parquet. Column options take "
             "a name and can be repeated or given a comma-separated list. Exit status: 0 "
-            "below the --fail-on status, 1 at or above it, 2 on bad input."
+            "below the --fail-on status, 1 at or above it (of new and worsened findings "
+            "with --fail-on-new), 2 on bad input."
         ),
     )
     p.add_argument("reference", help="snapshot to compare against, e.g. the training data")
@@ -114,6 +116,12 @@ def _parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="JSON report of the previous run; the report starts with what changed since it. "
         "A missing file is a first run: no comparison, with a note on stderr",
+    )
+    g.add_argument(
+        "--fail-on-new",
+        action="store_true",
+        help="with --previous: apply --fail-on to new and worsened findings only "
+        "(on a first run, every finding is new)",
     )
 
     g = p.add_argument_group("output")
@@ -209,6 +217,8 @@ def _render(res: Comparison, diff: ReportDiff | None, fmt: str, args: argparse.N
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.fail_on_new and args.previous is None:
+        parser.error("--fail-on-new needs --previous")
     fmt = args.format
     if fmt is None:
         suffix = Path(args.output).suffix.lower() if args.output else ""
@@ -242,4 +252,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if args.fail_on == "never":
         return 0
-    return 1 if res.status.rank >= Status(args.fail_on).rank else 0
+    gated = res.status
+    if args.fail_on_new and diff is not None:
+        gated = diff.regression_status()
+    return 1 if gated.rank >= Status(args.fail_on).rank else 0

@@ -271,6 +271,42 @@ def test_previous_and_output_can_be_the_same_file(
     assert "(0 new or worse since the previous report)" in err
 
 
+@pytest.mark.parametrize(
+    ("current", "fail_on", "expected"),
+    [
+        ("drifted", "warn", 0),  # the same problems as before
+        ("next", "drift", 1),  # income in cents is new, at drift
+        ("next", "never", 0),
+    ],
+)
+def test_fail_on_new_gates_on_regressions(
+    snapshots: dict[str, Path],
+    previous_report: Path,
+    capsys: Capture,
+    current: str,
+    fail_on: str,
+    expected: int,
+) -> None:
+    args = [snapshots["ref"], snapshots[current], "--previous", previous_report]
+    code, out, _ = _run([*args, "--fail-on-new", "--fail-on", fail_on], capsys)
+    assert out.startswith("status: DRIFT")
+    assert code == expected
+
+
+def test_fail_on_new_on_a_first_run_gates_on_everything(
+    snapshots: dict[str, Path], tmp_path: Path, capsys: Capture
+) -> None:
+    args = [snapshots["ref"], snapshots["drifted"], "--previous", tmp_path / "none.json"]
+    assert _run([*args, "--fail-on-new"], capsys)[0] == 1
+
+
+def test_fail_on_new_needs_previous(snapshots: dict[str, Path], capsys: Capture) -> None:
+    with pytest.raises(SystemExit) as e:
+        main([str(snapshots["ref"]), str(snapshots["same"]), "--fail-on-new"])
+    assert e.value.code == 2
+    assert "--fail-on-new needs --previous" in capsys.readouterr().err
+
+
 def test_missing_previous_report_is_a_first_run(
     snapshots: dict[str, Path], tmp_path: Path, capsys: Capture
 ) -> None:
