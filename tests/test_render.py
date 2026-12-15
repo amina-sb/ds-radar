@@ -129,6 +129,18 @@ def test_markdown_sections(drifted_comparison: Comparison) -> None:
     assert "| `device` | categorical | drift | 7.304 |  | 0.0% -> 0.0% | column became" in md
 
 
+def test_markdown_diff_section(next_batch: tuple[Comparison, ReportDiff]) -> None:
+    current, diff = next_batch
+    md = to_markdown(current, diff=diff)
+    assert md.index("## Since the previous report") < md.index("## Table")
+    assert "Previous status: DRIFT; 3 new, 2 worse, 7 unchanged, 2 resolved." in md
+    section = md[md.index("## Since the previous report") : md.index("## Table")]
+    rows = [line for line in section.splitlines() if line.startswith("| ")][2:]
+    assert rows[0] == "| new | `income` | psi | ok | drift | PSI 8.281, p<0.001 |"
+    assert [r.split("|")[1].strip() for r in rows] == ["new"] * 3 + ["worse"] * 2 + ["resolved"] * 2
+    assert "## Since the previous report" not in to_markdown(current)
+
+
 def test_markdown_rows_have_a_fixed_number_of_cells(drifted_comparison: Comparison) -> None:
     md = to_markdown(drifted_comparison)
     rows = [line for line in md.splitlines() if line.startswith("| ")]

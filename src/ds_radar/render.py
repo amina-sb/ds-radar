@@ -154,9 +154,36 @@ def _stat(c: ColumnReport, metric: str) -> str:
     return "" if r is None else f"{r.statistic:.3f}"
 
 
-def to_markdown(comparison: Comparison, *, title: str = "ds-radar report") -> str:
+def _markdown_diff(diff: ReportDiff) -> list[str]:
+    out = [
+        "## Since the previous report",
+        "",
+        f"Previous status: {diff.status_before.value.upper()}; {_diff_counts(diff)}.",
+    ]
+    changes = _listed_changes(diff)
+    if changes:
+        out += [
+            "",
+            "| Change | Column | Check | Before | Now | Message |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
+        out += [
+            f"| {c.change.value} | `{_md(_where(c))}` | {c.check} | {_was(c.before)} "
+            f"| {_was(c.after)} | {_md(c.message)} |"
+            for c in changes
+        ]
+    return [*out, ""]
+
+
+def to_markdown(
+    comparison: Comparison, *, title: str = "ds-radar report", diff: ReportDiff | None = None
+) -> str:
     """A Markdown report: status, table-level findings, a column table and the
-    flagged findings of each column."""
+    flagged findings of each column.
+
+    With ``diff``, a "Since the previous report" section with a table of the
+    new, worse, better and resolved findings comes right after the status.
+    """
     d = comparison.duplicates
     out = [
         f"# {title}",
@@ -165,9 +192,10 @@ def to_markdown(comparison: Comparison, *, title: str = "ds-radar report") -> st
         "",
         f"Rows: {d.n_reference} reference, {d.n_current} current.",
         "",
-        "## Table",
-        "",
     ]
+    if diff is not None:
+        out += _markdown_diff(diff)
+    out += ["## Table", ""]
     out += [f"- **{f.status.value}** {_md(f.message)}" for f in comparison.table_findings]
     if comparison.ignored:
         out.append(f"- ignored: {', '.join(f'`{c}`' for c in comparison.ignored)}")
