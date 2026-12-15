@@ -203,6 +203,39 @@ def test_html_is_self_contained_and_well_nested(drifted_comparison: Comparison) 
     _check_tags(page)
 
 
+def test_html_diff_section(next_batch: tuple[Comparison, ReportDiff]) -> None:
+    current, diff = next_batch
+    page = to_html(current, diff=diff)
+    _check_tags(page)
+    start, end = page.index("<h2>Since the previous report</h2>"), page.index("<h2>Table</h2>")
+    section = page[start:end]
+    assert "3 new, 2 worse, 7 unchanged, 2 resolved" in section
+    rows = re.findall(r"<tr><td>(\w+)</td><td>(.*?)</td>", section)
+    assert [change for change, _ in rows] == ["new"] * 3 + ["worse"] * 2 + ["resolved"] * 2
+    # every listed column is still in the report, so every name links to its section
+    anchors = dict(re.findall(r'<details class="column" id="([\w-]+)".*?<code>(\w+)</code>', page))
+    for _, cell in rows:
+        link = re.fullmatch(r'<a href="#([\w-]+)"><code>(\w+)</code></a>', cell)
+        assert link is not None, cell
+        assert anchors[link[1]] == link[2]
+    assert "Since the previous report" not in to_html(current)
+
+
+def test_html_diff_marks_absent_findings(clean_comparison: Comparison) -> None:
+    diff = ReportDiff(
+        Status.DRIFT,
+        Status.OK,
+        [FindingChange("gone", "psi", Status.DRIFT, None, "PSI <0.5>")],
+    )
+    page = to_html(clean_comparison, diff=diff)
+    _check_tags(page)
+    assert (
+        "<tr><td>resolved</td><td><code>gone</code></td><td>psi</td>"
+        '<td><span class="pill drift">drift</span></td><td><span class="meta">absent</span></td>'
+        "<td>PSI &lt;0.5&gt;</td></tr>"
+    ) in page
+
+
 def test_html_sections_follow_the_column_order(drifted_comparison: Comparison) -> None:
     page = to_html(drifted_comparison)
     sections = re.findall(r'<details class="column" id="(col-\d+)"( open)?>', page)

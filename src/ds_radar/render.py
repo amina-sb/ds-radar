@@ -472,13 +472,46 @@ def _column_section(c: ColumnReport, anchor: str) -> str:
     return "".join(out)
 
 
-def to_html(comparison: Comparison, *, title: str = "ds-radar report") -> str:
+def _html_status(status: Status | None) -> str:
+    return '<span class="meta">absent</span>' if status is None else _pill(status)
+
+
+def _html_diff(diff: ReportDiff, anchors: dict[str, str]) -> list[str]:
+    out = [
+        "<h2>Since the previous report</h2>",
+        f"<p>Previous status {_pill(diff.status_before)}; {_e(_diff_counts(diff))}.</p>",
+    ]
+    changes = _listed_changes(diff)
+    if not changes:
+        return out
+    out.append(
+        '<div class="scroll"><table><tr><th>Change</th><th>Column</th><th>Check</th>'
+        "<th>Before</th><th>Now</th><th>Message</th></tr>"
+    )
+    for c in changes:
+        name = f"<code>{_e(_where(c))}</code>"
+        if c.column in anchors:
+            name = f'<a href="#{anchors[c.column]}">{name}</a>'
+        out.append(
+            f"<tr><td>{c.change.value}</td><td>{name}</td><td>{_e(c.check)}</td>"
+            f"<td>{_html_status(c.before)}</td><td>{_html_status(c.after)}</td>"
+            f"<td>{_e(c.message)}</td></tr>"
+        )
+    out.append("</table></div>")
+    return out
+
+
+def to_html(
+    comparison: Comparison, *, title: str = "ds-radar report", diff: ReportDiff | None = None
+) -> str:
     """A self-contained HTML page: no scripts and no external resources, so it can
     be stored as a CI artifact or attached to an email and opened anywhere.
 
     It has the content of :func:`to_markdown` plus, for each compared column,
     a chart of the reference and current share of rows per bin (the bins PSI
-    and the chi-square test used) with the exact counts in a table.
+    and the chi-square test used) with the exact counts in a table. With
+    ``diff``, the changes since the previous report follow the status, with
+    links to the sections of columns that are still in the report.
     """
     from ds_radar import __version__
 
@@ -494,9 +527,10 @@ def to_html(comparison: Comparison, *, title: str = "ds-radar report") -> str:
         f"<p>{_pill(comparison.status, big=True)} {_e(_counts(comparison))}</p>",
         f'<p class="meta">Rows: {d.n_reference} reference, {d.n_current} current. '
         f"ds-radar {_e(__version__)}.</p>",
-        "<h2>Table</h2>",
-        '<ul class="findings">',
     ]
+    if diff is not None:
+        out += _html_diff(diff, {c.column: anchors[id(c)] for c in ordered})
+    out += ["<h2>Table</h2>", '<ul class="findings">']
     out += [f"<li>{_pill(f.status)} {_e(f.message)}</li>" for f in comparison.table_findings]
     if comparison.ignored:
         names = ", ".join(f"<code>{_e(c)}</code>" for c in comparison.ignored)
