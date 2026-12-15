@@ -473,6 +473,9 @@ distinguishable under common colour-vision deficiencies.
 | 1 | overall status at or above `--fail-on` |
 | 2 | bad arguments, unreadable or unparsable input, invalid config |
 
+With `--fail-on-new`, "overall status" in the table reads "worst status of the
+new and worsened findings" (next section).
+
 The default `--fail-on drift` stops a pipeline on findings at the drift level
 and lets warnings through. Bad input gets its own code so a CI job can tell
 "the data moved" from "the job is misconfigured". The same convention is used
@@ -558,6 +561,33 @@ value does), and storing a separate state file of acknowledged findings.
 The latter would let a user silence one finding explicitly, but adds a
 second artifact to keep consistent with the report; the previous report
 already says what was known.
+
+On the command line, `--previous FILE` adds the diff to the text, Markdown and
+HTML reports and `--fail-on-new` gates on `regression_status()`:
+
+- **The diff comes first.** It goes right after the status line: when a gate
+  fails, the question is what is new. Only new, worse, better and resolved
+  findings are listed; unchanged ones are counted, since the rest of the
+  report lists them anyway.
+- **The JSON output does not include the diff.** It stays the comparison
+  alone, so today's report is tomorrow's `--previous` with no special case,
+  and the diff of any two stored reports can be recomputed with
+  `diff_reports`.
+- **Read before write.** The previous report is read before the comparison
+  runs. A bad file fails fast with exit status 2, and `--previous radar.json
+  -o radar.json` keeps one rolling report per pipeline.
+- **A missing file is a first run, not an error.** Otherwise every pipeline
+  would need a bootstrap step for its first run. A note goes to stderr, the
+  report has no diff section, and `--fail-on-new` falls back to the overall
+  status, which is the regression status against an empty report. A typo in
+  the path can therefore only make the gate stricter, never let a problem
+  through. A file that exists but is not a report of this schema version is
+  an error.
+- **`--fail-on-new` modifies `--fail-on`** rather than being a second
+  threshold, so the levels (`warn`, `drift`, `never`) mean the same thing in
+  both modes. It requires `--previous`: without it, there is nothing for the
+  option to refer to, and silently gating on the overall status would hide
+  a broken pipeline definition.
 
 ### Bundled example
 

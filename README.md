@@ -205,8 +205,8 @@ assert {c.column for c in diff.of(Change.NEW)} == {"spend"}
 ```
 
 Findings are matched by column and check, from the stored JSON alone, so the
-previous snapshot is not needed. Design notes are in
-[docs/design.md](docs/design.md), section 10.
+previous snapshot is not needed. On the command line this is `--previous`
+(below). Design notes are in [docs/design.md](docs/design.md), section 10.
 
 ## Command line
 
@@ -226,6 +226,21 @@ given. The HTML report is a single file with no scripts or external
 resources, so it can be kept as a CI artifact; it adds a chart of the
 reference and current share of rows per bin for every compared column.
 Parquet input needs `pip install "ds-radar[parquet]"`.
+
+To fail only on what changed since the last run, keep the JSON report and pass
+it back with `--previous`:
+
+```bash
+ds-radar train.csv today.csv --previous radar.json --fail-on-new -o radar.json
+```
+
+The text, Markdown and HTML reports then start with the findings that are new,
+worse, better or resolved since that report, and `--fail-on-new` applies
+`--fail-on` to the new and worsened findings only, so a known problem stops
+the pipeline once instead of on every run. The previous report is read before
+the new one is written, so both options can name the same file. If the file
+does not exist yet (the first run), there is nothing to compare with: the
+command says so on stderr and gates on every finding.
 
 Settings that belong to a pipeline go in a JSON file passed with `--config`:
 
