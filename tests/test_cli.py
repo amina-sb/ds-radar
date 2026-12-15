@@ -23,10 +23,15 @@ def snapshots(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         "ref": d / "ref.csv",
         "same": d / "same.csv",
         "drifted": d / "drifted.csv",
+        "next": d / "next.csv",
     }
     ref.to_csv(paths["ref"], index=False)
     customers(rng, N, N, "2026-11-01").to_csv(paths["same"], index=False)
     drifted(rng, N, N, "2026-11-01").to_csv(paths["drifted"], index=False)
+    # the batch after "drifted": the same known problems, plus income in cents
+    batch = drifted(rng, N, 2 * N, "2026-12-01")
+    batch["income"] *= 100
+    batch.to_csv(paths["next"], index=False)
     return paths
 
 
@@ -224,6 +229,75 @@ def test_config_file(snapshots: dict[str, Path], tmp_path: Path, capsys: Capture
     data = json.loads(_run([*args, "-f", "json"], capsys)[1])
     assert data["ignored"] == ["device", "plan"]
     assert data["thresholds"]["alpha"] == 0.05
+
+
+@pytest.fixture(scope="module")
+def previous_report(snapshots: dict[str, Path], tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("previous") / "drifted.json"
+    code = main([str(snapshots["ref"]), str(snapshots["drifted"]), "-o", str(path)])
+    assert code == 1 and path.exists()
+    return path
+
+
+def test_previous_report_adds_the_changes(
+    snapshots: dict[str, Path], previous_report: Path, capsys: Capture
+) -> None:
+    args = [snapshots["ref"], snapshots["next"], "--previous", previous_report]
+    code, out, _ = _run(args, capsys)
+    assert code == 1  # without --fail-on-new the gate is still the overall status
+    lines = out.splitlines()
+    assert lines[2].startswith("since the previous report (DRIFT): 3 new, ")
+    assert [line.split()[:2] for line in lines[4:7]] == [["new", "income"]] * 3
+
+    for fmt, heading in [("markdown", "## Since the previous report"), ("html", "<h2>Since")]:
+        assert heading in _run([*args, "-f", fmt], capsys)[1]
+    # the JSON report stays a plain comparison, usable as the next --previous
+    data = json.loads(_run([*args, "-f", "json"], capsys)[1])
+    assert "Since" not in json.dumps(data) and data["status"] == "drift"
+
+
+def test_previous_and_output_can_be_the_same_file(
+    snapshots: dict[str, Path], previous_report: Path, tmp_path: Path, capsys: Capture
+) -> None:
+    rolling = tmp_path / "latest.json"
+    rolling.write_bytes(previous_report.read_bytes())
+    args = [snapshots["ref"], snapshots["next"], "--previous", rolling, "-o", rolling]
+    _, _, err = _run(args, capsys)
+    assert err.strip() == (
+        f"ds-radar: drift (3 new or worse since the previous report), report written to {rolling}"
+    )
+    # the second run compares the batch with its own report
+    _, _, err = _run(args, capsys)
+    assert "(0 new or worse since the previous report)" in err
+
+
+def test_missing_previous_report_is_a_first_run(
+    snapshots: dict[str, Path], tmp_path: Path, capsys: Capture
+) -> None:
+    missing = tmp_path / "none.json"
+    code, out, err = _run([snapshots["ref"], snapshots["drifted"], "--previous", missing], capsys)
+    assert code == 1
+    assert err.strip() == f"ds-radar: no previous report at {missing}; nothing to compare with"
+    assert "since the previous report" not in out
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ("{", "not valid JSON"),
+        ('{"rows": []}', "not a ds-radar JSON report"),
+        ('{"schema_version": 99, "table_findings": [], "columns": []}', "schema_version 99"),
+    ],
+)
+def test_bad_previous_report_exits_2(
+    snapshots: dict[str, Path], tmp_path: Path, capsys: Capture, content: str, message: str
+) -> None:
+    bad = tmp_path / "previous.json"
+    bad.write_text(content, encoding="utf-8")
+    code, out, err = _run([snapshots["ref"], snapshots["same"], "--previous", bad], capsys)
+    assert code == 2
+    assert out == ""
+    assert err.startswith("ds-radar: error:") and message in err
 
 
 def test_bad_config_exits_2(snapshots: dict[str, Path], tmp_path: Path, capsys: Capture) -> None:

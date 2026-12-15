@@ -6,6 +6,9 @@ stop a pipeline:
 * ``0`` - the overall status is below ``--fail-on``
 * ``1`` - the overall status is at or above ``--fail-on``
 * ``2`` - bad arguments or unreadable input
+
+With ``--previous``, the report starts with what changed since the previous
+run's JSON report.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -22,9 +26,10 @@ from ds_radar import __version__
 from ds_radar.binning import ColumnKind
 from ds_radar.compare import Comparison, Status, Thresholds, compare
 from ds_radar.config import Config, read_config
+from ds_radar.history import ReportDiff, diff_reports, read_report
 from ds_radar.readers import align_inferred_dtypes, is_text_format, read_snapshot
 from ds_radar.render import to_html, to_markdown, to_text
-from ds_radar.report import to_json
+from ds_radar.report import to_dict, to_json
 
 __all__ = ["main"]
 
@@ -104,6 +109,12 @@ def _parser() -> argparse.ArgumentParser:
         default="drift",
         help="exit with status 1 when the overall status is at least this (default: %(default)s)",
     )
+    g.add_argument(
+        "--previous",
+        metavar="FILE",
+        help="JSON report of the previous run; the report starts with what changed since it. "
+        "A missing file is a first run: no comparison, with a note on stderr",
+    )
 
     g = p.add_argument_group("output")
     g.add_argument(
@@ -143,6 +154,15 @@ def _config(path: str | None) -> Config:
         raise InputError(f"cannot read {path}: {e.strerror or e}") from None
 
 
+def _previous(path: str) -> dict[str, Any] | None:
+    try:
+        return read_report(path)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise InputError(f"cannot read {path}: {e.strerror or e}") from None
+
+
 def _run(args: argparse.Namespace) -> Comparison:
     cfg = _config(args.config)
     flags: dict[str, ColumnKind] = {}
@@ -175,14 +195,15 @@ def _run(args: argparse.Namespace) -> Comparison:
     )
 
 
-def _render(res: Comparison, fmt: str, args: argparse.Namespace) -> str:
+def _render(res: Comparison, diff: ReportDiff | None, fmt: str, args: argparse.Namespace) -> str:
     if fmt == "json":
+        # the comparison alone, so this report can be the next run's --previous
         return to_json(res) + "\n"
     if fmt == "markdown":
-        return to_markdown(res, title=args.title)
+        return to_markdown(res, title=args.title, diff=diff)
     if fmt == "html":
-        return to_html(res, title=args.title)
-    return to_text(res, verbose=args.verbose)
+        return to_html(res, title=args.title, diff=diff)
+    return to_text(res, verbose=args.verbose, diff=diff)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -193,12 +214,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         suffix = Path(args.output).suffix.lower() if args.output else ""
         fmt = _SUFFIX_FORMAT.get(suffix, "text")
     try:
+        # read before comparing: fail fast on a bad file, and allow --previous
+        # and --output to be the same file
+        previous = None if args.previous is None else _previous(args.previous)
+        if args.previous is not None and previous is None:
+            print(
+                f"ds-radar: no previous report at {args.previous}; nothing to compare with",
+                file=sys.stderr,
+            )
         res = _run(args)
-        report = _render(res, fmt, args)
+        diff = None if previous is None else diff_reports(previous, to_dict(res))
+        report = _render(res, diff, fmt, args)
         if args.output:
             Path(args.output).write_text(report, encoding="utf-8")
             # keep the outcome visible in a CI log when the report goes to a file
-            print(f"ds-radar: {res.status.value}, report written to {args.output}", file=sys.stderr)
+            outcome = res.status.value
+            if diff is not None:
+                outcome += f" ({len(diff.regressions)} new or worse since the previous report)"
+            print(f"ds-radar: {outcome}, report written to {args.output}", file=sys.stderr)
         else:
             sys.stdout.write(report)
     except (InputError, ValueError) as e:
