@@ -2,6 +2,8 @@
 
 Every renderer lists columns worst status first, keeping the input order within
 a status, so the columns that need attention are at the top of a long table.
+Given a :class:`~ds_radar.history.ReportDiff` against the previous run's
+report, each also opens with what changed since that run.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import numpy as np
 
 from ds_radar.binning import BinnedCounts, ColumnKind
 from ds_radar.compare import ColumnReport, Comparison, Finding, Status
+from ds_radar.history import Change, FindingChange, ReportDiff
 
 
 def _ordered(comparison: Comparison) -> list[ColumnReport]:
@@ -45,19 +48,74 @@ def _flagged_findings(findings: list[Finding]) -> list[Finding]:
     return [f for f in findings if f.status is not Status.OK]
 
 
+# ------------------------------------------------------- since the previous run
+
+# Listing order of the changes; unchanged findings are only counted, since
+# the rest of the report lists them anyway.
+_LISTED = (Change.NEW, Change.WORSE, Change.BETTER, Change.RESOLVED)
+
+
+def _listed_changes(diff: ReportDiff) -> list[FindingChange]:
+    return [c for kind in _LISTED for c in diff.of(kind)]
+
+
+def _diff_counts(diff: ReportDiff) -> str:
+    counts = [
+        f"{n} {kind.value}"
+        for kind in (Change.NEW, Change.WORSE, Change.UNCHANGED, Change.BETTER, Change.RESOLVED)
+        if (n := len(diff.of(kind)))
+    ]
+    return ", ".join(counts) or "nothing flagged in either report"
+
+
+def _where(c: FindingChange) -> str:
+    return "(table)" if c.column is None else c.column
+
+
+def _was(status: Status | None) -> str:
+    return "-" if status is None else status.value
+
+
 # ---------------------------------------------------------------- plain text
 
 
-def to_text(comparison: Comparison, *, verbose: bool = False) -> str:
+def to_text(
+    comparison: Comparison, *, verbose: bool = False, diff: ReportDiff | None = None
+) -> str:
     """A short terminal summary: the overall status and one line per problem.
 
     With ``verbose`` every column is listed, including those graded ``ok``.
+    With ``diff`` (the current report against the previous run's), a line
+    counting the changes and one line per new, worse, better or resolved
+    finding come before the problems; ``-`` marks a finding that was absent.
     """
     d = comparison.duplicates
     lines = [
         f"status: {comparison.status.value.upper()}",
         f"rows: {d.n_reference} reference, {d.n_current} current; {_counts(comparison)}",
     ]
+    if diff is not None:
+        lines.append(
+            f"since the previous report ({diff.status_before.value.upper()}): {_diff_counts(diff)}"
+        )
+        changes = [
+            (
+                c.change.value,
+                _where(c),
+                c.check,
+                f"{_was(c.before)} -> {_was(c.after)}",
+                c.message,
+            )
+            for c in _listed_changes(diff)
+        ]
+        if changes:
+            widths = [max(len(row[i]) for row in changes) for i in range(4)]
+            lines.append("")
+            lines += [
+                "  ".join(cell.ljust(w) for cell, w in zip(row[:4], widths, strict=True))
+                + f"  {row[4]}"
+                for row in changes
+            ]
     rows: list[tuple[str, str, str]] = [
         ("(table)", f.status.value, f.message) for f in _flagged_findings(comparison.table_findings)
     ]

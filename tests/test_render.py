@@ -6,9 +6,10 @@ import pandas as pd
 import pytest
 from synthetic import EXPECTED, customers, drifted
 
-from ds_radar import Comparison, compare
+from ds_radar import Comparison, FindingChange, ReportDiff, Status, compare, diff_reports
 from ds_radar.binning import bin_columns
 from ds_radar.render import MAX_CHART_BINS, _bin_labels, _edge, _md, to_html, to_markdown, to_text
+from ds_radar.report import to_dict
 
 
 @pytest.fixture(scope="module")
@@ -23,6 +24,24 @@ def clean_comparison() -> Comparison:
     return compare(
         customers(rng, 5_000, 0, "2026-10-01"), customers(rng, 5_000, 5_000, "2026-11-01")
     )
+
+
+@pytest.fixture(scope="module")
+def next_batch() -> tuple[Comparison, ReportDiff]:
+    """The batch after synthetic.drifted, with its diff against that batch's report.
+
+    The age shift is fixed, the score shift doubles and income arrives in
+    cents (the same batches as the end-to-end test in test_history.py).
+    """
+    rng = np.random.default_rng(0)
+    reference = customers(rng, 5_000, 0, "2026-10-01")
+    batch1 = drifted(rng, 5_000, 5_000, "2026-11-01")
+    batch2 = drifted(rng, 5_000, 10_000, "2026-12-01")
+    batch2["age"] = (batch2["age"] - 0.5 * 11).round()
+    batch2["score"] += 0.4
+    batch2["income"] *= 100
+    current = compare(reference, batch2)
+    return current, diff_reports(to_dict(compare(reference, batch1)), to_dict(current))
 
 
 def test_text_lists_only_problems(drifted_comparison: Comparison) -> None:
@@ -47,6 +66,53 @@ def test_clean_text_is_two_lines(clean_comparison: Comparison) -> None:
     assert to_text(clean_comparison).splitlines() == [
         "status: OK",
         "rows: 5000 reference, 5000 current; 0 of 11 columns flagged, 2 skipped",
+    ]
+
+
+def test_text_opens_with_the_changes_since_the_previous_report(
+    next_batch: tuple[Comparison, ReportDiff],
+) -> None:
+    current, diff = next_batch
+    lines = to_text(current, diff=diff).splitlines()
+    assert lines[2] == (
+        "since the previous report (DRIFT): 3 new, 2 worse, 7 unchanged, 2 resolved"
+    )
+    changes = [line.split()[:5] for line in lines[4:11]]
+    assert changes == [
+        ["new", "income", "psi", "ok", "->"],
+        ["new", "income", "ks", "ok", "->"],
+        ["new", "income", "out_of_range", "ok", "->"],
+        ["worse", "score", "psi", "warn", "->"],
+        ["worse", "score", "ks", "warn", "->"],
+        ["resolved", "age", "psi", "drift", "->"],
+        ["resolved", "age", "ks", "drift", "->"],
+    ]
+    assert lines[11] == ""
+    assert lines[12].startswith("(table)")
+
+
+def test_text_diff_of_two_clean_reports(clean_comparison: Comparison) -> None:
+    report = to_dict(clean_comparison)
+    text = to_text(clean_comparison, diff=diff_reports(report, report))
+    assert text.splitlines()[2:] == [
+        "since the previous report (OK): nothing flagged in either report"
+    ]
+
+
+def test_text_marks_absent_findings(clean_comparison: Comparison) -> None:
+    diff = ReportDiff(
+        Status.WARN,
+        Status.OK,
+        [
+            FindingChange("gone", "psi", Status.WARN, None, "PSI 0.150, p<0.001"),
+            FindingChange(None, "duplicates", Status.WARN, Status.OK, "duplicate rows 0.00%"),
+        ],
+    )
+    lines = to_text(clean_comparison, diff=diff).splitlines()
+    assert lines[2] == "since the previous report (WARN): 2 resolved"
+    assert lines[4:] == [
+        "resolved  gone     psi         warn -> -   PSI 0.150, p<0.001",
+        "resolved  (table)  duplicates  warn -> ok  duplicate rows 0.00%",
     ]
 
 
