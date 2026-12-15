@@ -22,6 +22,11 @@ All notable changes to this project are documented here. The format follows
   a stored report.
 - Table findings name their column (`Finding.column`, `column` in the JSON
   `table_findings` entries; `null` for duplicates).
+- `ds-radar --previous FILE`: the text, Markdown and HTML reports start with the
+  findings that are new, worse, better or resolved since a previous JSON report
+  (`to_text`, `to_markdown` and `to_html` take `diff=`). A missing file is
+  treated as a first run.
+- `--fail-on-new` applies `--fail-on` to new and worsened findings only.
 
 ## [0.1.0] - 2026-12-12
 

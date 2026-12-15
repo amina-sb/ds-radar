@@ -47,8 +47,9 @@ Status legend: `[x]` done, `[ ]` planned.
       the new-category share (catches unit errors PSI and KS miss)
 - [x] Compare a new JSON report with the previous run's: `diff_reports` labels
       findings new / worse / unchanged / better / resolved
-- [ ] CLI: `--previous report.json`, a "since the previous run" section in the
+- [x] CLI: `--previous report.json`, a "since the previous report" section in the
       text, Markdown and HTML reports, and `--fail-on-new` to gate on regressions only
+- [ ] Release 0.2.0 (range check, previous-run comparison)
 
 ## Ideas
 
