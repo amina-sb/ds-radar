@@ -5,7 +5,8 @@ answers: *did anything change that should stop this pipeline?*
 
 Status legend: `[x]` done, `[ ]` planned.
 
-**Released:** 0.1.0 completes the MVP (stages 1-4).
+**Released:** 0.1.0 completes the MVP (stages 1-4); 0.2.0 adds the range check
+and the comparison with the previous run's report.
 
 ## Stage 1 - Drift metrics (done)
 
@@ -49,7 +50,7 @@ Status legend: `[x]` done, `[ ]` planned.
       findings new / worse / unchanged / better / resolved
 - [x] CLI: `--previous report.json`, a "since the previous report" section in the
       text, Markdown and HTML reports, and `--fail-on-new` to gate on regressions only
-- [ ] Release 0.2.0 (range check, previous-run comparison)
+- [x] Release 0.2.0 (range check, previous-run comparison)
 
 ## Ideas
 

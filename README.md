@@ -5,8 +5,7 @@ scoring batch, yesterday's warehouse extract and today's - and see what moved:
 per-column distribution drift, schema changes, values outside the range the
 reference covered, and spikes in missing values or cardinality.
 
-> Status: 0.1.0, the first release. The API and the JSON report format may
-> change before 1.0. See [ROADMAP.md](ROADMAP.md) for what is next and
+> Status: 0.2.0. The API and the JSON report format may change before 1.0. See [ROADMAP.md](ROADMAP.md) for what is next and
 > [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## Install
