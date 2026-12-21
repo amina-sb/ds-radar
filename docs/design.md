@@ -525,6 +525,88 @@ them, and the two sample sizes together give 1.2% and 5.1%). Power grows
 quickly with the sample: a drop in correlation from 0.5 to 0.3 is found one
 time in ten at 1,000 rows and nineteen times in twenty at 5,000.
 
+### Grading in `compare`
+
+`compare(..., multivariate=True)` (`--multivariate`, or `"multivariate": true`
+in a config file) runs the test and adds a table finding `multivariate`. It is
+opt-in: it needs scikit-learn and costs a model fit plus `n_repeats` scoring
+passes per column for the importances, and on a table with univariate drift it
+mostly repeats what the column checks already say. On a two-core machine,
+`compare` on 10 numeric columns takes 0.05 s without it and 0.5 s with it at
+5,000 rows per snapshot, 0.1 s and 1.1 s at 20,000.
+
+It is a table finding, not a column finding. The importances say which
+columns the model used, but they are not tests: columns that carry the same
+information share the credit, and a broken pair puts the whole change on both
+halves. A flagged finding names up to three columns whose shuffling costs at
+least 0.005 AUC; the Markdown and HTML reports list all importances.
+
+The graded value is the held-out AUC, gated by the Mann-Whitney p-value at
+`alpha` like the other size-type checks (section 9): on 20,000 rows a p-value
+alone rejects for relations no one would act on.
+
+**Threshold levels.** For a location shift of `mu` standard deviations in a
+normal column the likelihood ratio is monotone in the value, so the best
+possible score is the value itself, and its AUC is
+
+    AUC = P(X_cur > X_ref) = P(N(mu, 2) > 0) = Phi(mu / sqrt(2)).
+
+PSI reaches its warn and drift levels at `mu = 0.316` and `0.5` (section 9),
+which gives a Bayes-optimal AUC of 0.588 and 0.638. A model trained on half of
+a finite sample reaches less, and how much less depends on the sample size.
+`benchmarks/multivariate_thresholds.py`, 100 replications per row, one changed
+and one unrelated standard normal column (the correlation rows: two columns,
+reference correlation 0.5, Bayes AUC by Monte Carlo from the exact likelihood
+ratio), default `alpha = 0.01`:
+
+| change | Bayes AUC | rows per snapshot | mean AUC | graded warn or drift | graded drift |
+| --- | --- | --- | --- | --- | --- |
+| none | 0.500 | 1,000 / 5,000 / 20,000 | 0.501 / 0.499 / 0.500 | 0 / 0 / 0 | 0 / 0 / 0 |
+| shift 0.316 (PSI 0.1) | 0.588 | 1,000 | 0.540 | 0.27 | 0.00 |
+| | | 5,000 | 0.559 | 0.82 | 0.00 |
+| | | 20,000 | 0.578 | 1.00 | 0.00 |
+| shift 0.5 (PSI 0.25) | 0.638 | 1,000 | 0.585 | 0.99 | 0.18 |
+| | | 5,000 | 0.614 | 1.00 | 0.93 |
+| | | 20,000 | 0.631 | 1.00 | 1.00 |
+| correlation 0.5 -> 0.3 | 0.563 | 1,000 | 0.523 | 0.06 | 0.00 |
+| | | 5,000 | 0.535 | 0.02 | 0.00 |
+| | | 20,000 | 0.549 | 0.37 | 0.00 |
+| correlation 0.5 -> 0.0 | 0.637 | 1,000 | 0.586 | 0.97 | 0.21 |
+| | | 5,000 | 0.611 | 1.00 | 0.88 |
+| | | 20,000 | 0.629 | 1.00 | 1.00 |
+
+The defaults, `auc_warn = 0.55` and `auc_drift = 0.60`, sit just below the
+AUC the model reaches at 5,000 rows on the shifts PSI grades `warn` and
+`drift`, so from about 5,000 rows a change is graded like a univariate shift
+of the same Bayes AUC. Smaller tables are graded about one level lower: with
+500 training rows per snapshot the model is too noisy to reach the
+asymptotic AUC. Setting the levels at the Bayes values (0.59 / 0.64) instead
+would grade almost none of these changes at any of the three sizes.
+
+The correlation rows show the effect-size gate at work. A drop from 0.5 to
+0.3 has a Bayes AUC of 0.563, a smaller change than a PSI-0.1 shift; the test
+detects it at 5,000 rows nineteen times in twenty (power table above), but it
+is graded `ok` 98% of the time, with its p-value in the JSON report. A drop
+from 0.5 to 0.0 is as separable as the PSI-drift shift (0.637 against 0.638)
+and is graded `drift` 88% of the time at 5,000 rows, while every column check
+stays `ok`.
+
+**Scope.** The features are the columns `compare` computed drift metrics
+for: shared, not ignored, not skipped (section 9) and the same kind in both
+snapshots. `kinds` also sets the encoding, so a numeric code column compared
+as categorical gets one code per value rather than splits on its numbers.
+Per-column overrides do not apply; `auc_warn` and `auc_drift` are global. When
+there is no such column, or a snapshot has fewer than 50 rows, the finding is
+`ok` with "not run" and the reason, so a report shows that the check was
+asked for. The seed defaults to 0, so the same pair of snapshots always gets
+the same result and a comparison with the previous report does not flicker.
+
+Alternatives considered: grading on the p-value alone (rejected for the size
+reason above); thresholds that depend on the sample size, e.g. the levels
+read off the table for the actual row count, which would be more uniform but
+would make the meaning of `auc_warn` depend on the data; and one finding per
+column from the importances, rejected because importances are not tests.
+
 ### Limits
 
 - The test is only as good as the model. A change the model cannot represent
@@ -534,8 +616,8 @@ time in ten at 1,000 rows and nineteen times in twenty at 5,000.
   univariate checks already flagged.
 - Half of the rows train the model, so its power is that of a test on half
   the data.
-- Ungraded for now: the function returns the AUC and p-value, and `compare`
-  does not call it yet.
+- The graded AUC depends on the sample size as well as on the change (the
+  table above): the same change is graded lower on a small table.
 
 ## 11. Reports and the command line (`report.py`, `render.py`, `cli.py`)
 
@@ -561,6 +643,10 @@ known keys keeps working.
   (`null` for the duplicate-row check), so a schema change can be matched
   across reports without parsing its message. Added after 0.1.0, within
   schema version 1; reports written by 0.1.0 lack the field.
+- `multivariate` holds the classifier test (AUC, p-value, split sizes,
+  columns, and `importance` as a list of `{column, auc_drop}`, largest first,
+  since a list keeps the order and an object need not), or `null` when it was
+  not requested or not run. Added after 0.2.0, within schema version 1.
 
 ### Text and Markdown
 
@@ -653,7 +739,8 @@ file on its own. Two problems follow:
 ### Configuration file
 
 `--config` takes JSON with global `thresholds`, per-column entries (`kind`,
-`ignore` and any threshold field) under `columns`, `keys` and `dates`. JSON
+`ignore` and any threshold field) under `columns`, `keys`, `dates` and
+`multivariate`. JSON
 rather than TOML or YAML: `tomllib` is only in the standard library from Python
 3.11, the package supports 3.10, and a YAML parser would be a dependency for
 one file. Unknown keys at any level are errors, for the same reason as unknown
@@ -755,10 +842,10 @@ October's lowest as drift, and would grade 5% the same way.
 
 ## 12. Known limitations
 
-- The checks in `compare` are univariate. A change in the joint distribution
-  with stable marginals (two columns that used to be correlated and no longer
-  are) is only found by `domain_classifier_test` (section 10), which is not
-  yet part of the graded comparison.
+- The column checks are univariate. A change in the joint distribution with
+  stable marginals (two columns that used to be correlated and no longer are)
+  is only found by the opt-in multivariate check (section 10), whose power
+  depends on the sample size and on what 100 shallow trees can represent.
 - PSI and JS distance depend on the bins; values computed with different
   `n_bins` are not comparable.
 - Infinite values in a numeric column fall into the outer bins for PSI, JS and
