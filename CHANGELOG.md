@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `ds_radar.domain_classifier_test`: classifier two-sample test for
+  multivariate drift. Gradient boosting is trained on half of the rows to tell
+  the snapshots apart; the held-out ROC AUC comes with an exact Mann-Whitney
+  p-value and a permutation importance per column. Needs scikit-learn (the new
+  `multivariate` extra); not yet part of `compare` or the command line.
+- `benchmarks/multivariate_power.py`: size and power of that test on a
+  correlation change (docs/design.md, section 10).
+
 ### Changed
 
 - Integer key columns are skipped in the distribution checks like string

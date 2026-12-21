@@ -56,12 +56,17 @@ and the comparison with the previous run's report.
 
 - [x] Skip integer key columns (distinct integers, sorted or dense) in the
       distribution checks, like string identifiers
+- [x] Multivariate drift: classifier two-sample test with an exact held-out
+      Mann-Whitney p-value and per-column permutation importance
+      (`domain_classifier_test`, docs/design.md section 10)
+- [ ] Run it from `compare` as a graded table finding (opt-in) and show it in
+      the text, Markdown, JSON and HTML reports
+- [ ] `--multivariate` on the command line
 
 ## Ideas
 
 - Weight columns by importance instead of worst-of grading
 - Drift on a sample with a confidence interval for very large tables
 - Time-sliced comparison (many snapshots, drift over time)
-- Multivariate drift via a domain classifier
 - Optional bin counts in the JSON report, so a stored report can be re-drawn
 - Rust or Go core for the binning pass, only if profiling shows it matters
