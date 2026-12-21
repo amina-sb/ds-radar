@@ -372,11 +372,32 @@ graded `drift`:
   ID, a UUID). Every current value is a new category. The minimum count keeps
   short tables with a handful of distinct labels from being caught.
 
+- **Integer keys.** A numeric column whose non-missing reference values are at
+  least 50 distinct integers that are either monotone in row order or fill at
+  least 90% of the integers between their minimum and maximum (an
+  auto-increment `order_id`, sorted or shuffled). The next batch continues
+  where the reference stopped, so KS would be 1 and every value would be out of
+  range. Float columns with integral values count, because that is how a CSV
+  reader stores an integer column with gaps.
+
 These columns still get the missing-value and constant checks - an ID column
 that is suddenly empty or constant is a real fault - and their report says why
-the rest was skipped. Numeric identifiers (an auto-increment key) cannot be told
-apart from a numeric feature by their values; pass them to `ignore`. A column
-whose kind is set explicitly with `kinds` is never treated as an identifier.
+the rest was skipped. A column whose kind is set explicitly with `kinds` is
+never treated as an identifier.
+
+Distinct integers alone would not do for the numeric rule: whole-dollar
+amounts over a few hundred rows are often all distinct (with `n` values drawn
+from a range of `R`, the expected number of collisions is about `n^2 / 2R`,
+under 1 for 300 amounts between 1,000 and 500,000). What separates a key from
+such a feature is how it was produced. Keys are assigned in sequence, so a
+table is either written in key order or, if it was shuffled, its keys leave
+few gaps; a sample of amounts is neither sorted nor dense (300 values spread
+over 499,000 integers have density 0.06%). The rule looks only at the
+reference, so a current snapshot cannot switch its own checks off by looking
+like a key. It can still misfire in two ways: a table exported sorted by an
+all-distinct integer feature loses that feature's distribution checks (set its
+kind to `numeric` in `kinds`), and a shuffled key with many deleted rows is
+neither sorted nor dense (put it in `ignore`).
 
 ### Configuration
 
@@ -618,8 +639,10 @@ October's lowest as drift, and would grade 5% the same way.
   chi-square, but are ordinary (extreme) values for KS.
 - Grading takes the worst finding, so one unimportant column can fail a whole
   comparison; use `overrides` or `ignore` for columns that are expected to move.
-- The identifier heuristic misses IDs with repeated values (a customer ID in an
-  orders table) and numeric keys; both need `ignore`.
+- The identifier heuristics miss IDs with repeated values (a customer ID in an
+  orders table) and shuffled integer keys with many gaps; both need `ignore`.
+  A table sorted by an all-distinct integer feature has that feature taken for
+  a key; set its kind with `kinds`.
 - Drift metrics measure how much of the distribution moved, not where to.
   The range check covers values that leave the reference range; a unit error
   that keeps values inside it (a share of rows multiplied by 2) is only seen
