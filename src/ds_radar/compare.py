@@ -6,8 +6,12 @@ each column the snapshots share, the drift metrics and quality checks of
 :class:`Finding` graded ``ok``, ``warn`` or ``drift``; a column's status is its
 worst finding and the comparison's status is the worst overall.
 
-A size-type check (PSI, KS statistic, a rate change) is only graded above
-``ok`` when its test is also significant at ``alpha``. Effect-size thresholds
+With ``multivariate=True`` it also runs the classifier two-sample test of
+:mod:`ds_radar.multivariate` on the compared columns, a table finding that
+sees changes in how columns relate to each other.
+
+A size-type check (PSI, KS statistic, a rate change, the classifier's AUC) is
+only graded above ``ok`` when its test is also significant at ``alpha``. Effect-size thresholds
 alone fire on noise in small snapshots, and p-values alone fire on negligible
 changes in large ones.
 """
@@ -23,6 +27,7 @@ import pandas as pd
 
 from ds_radar.binning import BinnedCounts, ColumnKind, bin_columns, infer_kind
 from ds_radar.metrics import DriftResult, chi_square_from_counts, ks_test, psi_from_counts
+from ds_radar.multivariate import MIN_ROWS, DomainClassifierResult, domain_classifier_test
 from ds_radar.quality import (
     CardinalityChange,
     ConstantChange,
@@ -66,7 +71,9 @@ class Thresholds:
     alike. Rate thresholds are absolute changes: 0.02 is two percentage points.
     The out-of-range levels are shares of current values, like the new-category
     levels: a numeric value outside the reference range is what an unseen
-    category is to a categorical column.
+    category is to a categorical column. The AUC levels apply to the held-out
+    AUC of the multivariate check; at 5,000 rows per snapshot the classifier
+    reaches them on about the location shifts that PSI grades at 0.1 / 0.25.
     """
 
     psi_warn: float = 0.1
@@ -81,6 +88,8 @@ class Thresholds:
     out_of_range_drift: float = 0.05
     duplicate_warn: float = 0.001
     duplicate_drift: float = 0.01
+    auc_warn: float = 0.55
+    auc_drift: float = 0.60
     alpha: float = 0.01
     n_bins: int = 10
 
@@ -96,6 +105,10 @@ class Thresholds:
         for name, warn, drift in pairs:
             if not 0 <= warn <= drift:
                 raise ValueError(f"need 0 <= {name}_warn <= {name}_drift, got {warn}, {drift}")
+        if not 0.5 <= self.auc_warn <= self.auc_drift <= 1:
+            raise ValueError(
+                f"need 0.5 <= auc_warn <= auc_drift <= 1, got {self.auc_warn}, {self.auc_drift}"
+            )
         if not 0 < self.alpha < 1:
             raise ValueError("alpha must be in (0, 1)")
 
@@ -161,12 +174,16 @@ class ColumnReport:
 
 @dataclass(frozen=True)
 class Comparison:
+    """Result of :func:`compare`. ``multivariate`` holds the classifier test
+    when it was requested and could run, else ``None``."""
+
     schema: SchemaDiff
     duplicates: DuplicateChange
     columns: list[ColumnReport]
     table_findings: list[Finding]
     thresholds: Thresholds
     ignored: list[str] = field(default_factory=list)
+    multivariate: DomainClassifierResult | None = None
 
     @property
     def status(self) -> Status:
@@ -219,6 +236,42 @@ def _duplicate_finding(d: DuplicateChange, t: Thresholds) -> Finding:
     status = _grade(d.delta, t.duplicate_warn, t.duplicate_drift, d.p_value, t.alpha)
     msg = f"duplicate rows {d.rate_reference:.2%} -> {d.rate_current:.2%}{_p(d.p_value)}"
     return Finding("duplicates", status, msg, d.delta)
+
+
+# Columns named in the multivariate finding: those whose shuffling costs at
+# least this much AUC, most important first.
+_NAMED_IMPORTANCE = 0.005
+_MAX_NAMED = 3
+
+
+def _multivariate(
+    reference: pd.DataFrame,
+    current: pd.DataFrame,
+    columns: list[ColumnReport],
+    kinds: Mapping[str, ColumnKind],
+    t: Thresholds,
+    seed: int,
+) -> tuple[Finding, DomainClassifierResult | None]:
+    names = [c.column for c in columns if c.drift]
+    if not names:
+        return Finding("multivariate", Status.OK, "not run: no column was compared"), None
+    if min(len(reference), len(current)) < MIN_ROWS:
+        msg = f"not run: each snapshot needs at least {MIN_ROWS} rows"
+        return Finding("multivariate", Status.OK, msg), None
+    res = domain_classifier_test(
+        reference,
+        current,
+        columns=names,
+        kinds={c: k for c, k in kinds.items() if c in names},
+        seed=seed,
+    )
+    status = _grade(res.auc, t.auc_warn, t.auc_drift, res.p_value, t.alpha)
+    msg = f"classifier AUC {res.auc:.3f}{_p(res.p_value)}"
+    ranked = sorted(res.importance.items(), key=lambda kv: -kv[1])
+    named = [c for c, v in ranked if v >= _NAMED_IMPORTANCE][:_MAX_NAMED]
+    if status is not Status.OK and named:
+        msg += "; separated most by " + ", ".join(repr(c) for c in named)
+    return Finding("multivariate", status, msg, res.auc), res
 
 
 def _compare_column(
@@ -310,6 +363,8 @@ def compare(
     kinds: Mapping[str, ColumnKind | str] | None = None,
     ignore: Iterable[str] = (),
     keys: Sequence[str] | None = None,
+    multivariate: bool = False,
+    seed: int = 0,
 ) -> Comparison:
     """Compare a reference and a current snapshot of the same table.
 
@@ -322,6 +377,10 @@ def compare(
     are the columns that identify a row for the duplicate check (default: all
     shared columns). Column names that match nothing raise ``ValueError``, so
     a typo in a config cannot silently disable a check.
+
+    ``multivariate`` adds the classifier two-sample test on the columns whose
+    distributions were compared (needs scikit-learn), graded on its held-out
+    AUC with ``auc_warn`` / ``auc_drift``; ``seed`` makes it reproducible.
     """
     t = Thresholds() if thresholds is None else thresholds
     reference = reference.rename(columns=str)
@@ -355,4 +414,8 @@ def compare(
         for c in diff.common
     ]
     table = _schema_findings(diff) + [_duplicate_finding(dups, t)]
-    return Comparison(diff, dups, columns, table, t, ignored)
+    mv = None
+    if multivariate:
+        finding, mv = _multivariate(reference, current, columns, forced, t, seed)
+        table.append(finding)
+    return Comparison(diff, dups, columns, table, t, ignored, mv)

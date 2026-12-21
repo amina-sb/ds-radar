@@ -150,3 +150,65 @@ def test_invalid_arguments_raise() -> None:
         domain_classifier_test(df, df.head(10))
     with pytest.raises(ValueError, match="no columns"):
         domain_classifier_test(df[[]], df[[]])
+
+
+def test_compare_grades_the_classifier_as_a_table_finding() -> None:
+    rng = np.random.default_rng(10)
+    ref, cur = _correlated(rng, 4_000, 0.8), _correlated(rng, 4_000, -0.8)
+    res = compare(ref, cur, multivariate=True)
+    finding = res.table_findings[-1]
+    assert finding.check == "multivariate" and finding.column is None
+    assert finding.status.value == "drift" and res.status.value == "drift"
+    assert res.multivariate is not None and finding.value == res.multivariate.auc
+    named = finding.message.split("separated most by ")[1]
+    assert sorted(named.split(", ")) == ["'x'", "'y'"]
+    # the columns themselves are unchanged
+    assert res.flagged() == []
+
+
+def test_compare_without_multivariate_has_no_such_finding() -> None:
+    rng = np.random.default_rng(11)
+    res = compare(_correlated(rng, 300, 0.8), _correlated(rng, 300, -0.8))
+    assert res.multivariate is None
+    assert all(f.check != "multivariate" for f in res.table_findings)
+
+
+def test_compare_multivariate_ok_on_the_same_distribution() -> None:
+    rng = np.random.default_rng(12)
+    res = compare(_correlated(rng, 1_000, 0.5), _correlated(rng, 1_000, 0.5), multivariate=True)
+    finding = res.table_findings[-1]
+    assert finding.status.value == "ok"
+    assert finding.message.startswith("classifier AUC 0.") and "separated" not in finding.message
+
+
+def test_compare_multivariate_uses_the_compared_columns_and_kinds() -> None:
+    rng = np.random.default_rng(13)
+    n = 1_000
+    df = pd.DataFrame(
+        {
+            "order_id": np.arange(n),
+            "region": rng.choice([1, 4, 7, 9], n),
+            "amount": rng.gamma(2.0, 20.0, n),
+            "note": ["x"] * n,
+        }
+    )
+    cur = df.assign(order_id=np.arange(n, 2 * n))
+    res = compare(df, cur, kinds={"region": "categorical"}, ignore=["note"], multivariate=True)
+    assert res.multivariate is not None
+    assert res.multivariate.columns == ["region", "amount"]
+
+
+def test_compare_multivariate_not_run_on_small_snapshots() -> None:
+    rng = np.random.default_rng(14)
+    res = compare(_correlated(rng, 30, 0.5), _correlated(rng, 30, 0.5), multivariate=True)
+    finding = res.table_findings[-1]
+    assert res.multivariate is None
+    assert finding.status.value == "ok" and finding.message.startswith("not run: each snapshot")
+
+
+def test_compare_multivariate_seed_is_reproducible() -> None:
+    rng = np.random.default_rng(15)
+    ref, cur = _correlated(rng, 600, 0.5), _correlated(rng, 600, 0.2)
+    a = compare(ref, cur, multivariate=True, seed=3).multivariate
+    b = compare(ref, cur, multivariate=True, seed=3).multivariate
+    assert a == b
