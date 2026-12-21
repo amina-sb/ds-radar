@@ -23,8 +23,8 @@ jobs:
           pip install -e ".[dev]"
       - name: Lint
         run: |
-          ruff check src tests examples
-          ruff format --check src tests examples
+          ruff check src tests examples benchmarks
+          ruff format --check src tests examples benchmarks
       - name: Type-check
         if: matrix.python-version == '3.12'
         run: mypy
@@ -44,3 +44,22 @@ jobs:
           # the same data again: known problems only, so the gate passes
           ds-radar "$@" --previous previous.json --fail-on-new --fail-on warn -o since.md
           grep -q "Since the previous report" since.md
+
+  minimal:
+    # the core install must work without the optional extras (pyarrow, scikit-learn)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install without extras
+        run: |
+          python -m pip install --upgrade pip
+          pip install .
+      - name: Import and run the command on the bundled example
+        run: |
+          python -c "import ds_radar, importlib.util as u; assert u.find_spec('sklearn') is None"
+          ds-radar examples/data/applications_2026-10.csv examples/data/applications_2026-11.csv \
+            --config examples/radar.json --fail-on never -o report.json
+          test -s report.json
