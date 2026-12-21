@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from ds_radar.compare import ColumnReport, Comparison, Finding, Status
+from ds_radar.multivariate import DomainClassifierResult
 from ds_radar.quality import CardinalityChange, DuplicateChange, MissingChange, RangeChange
 
 SCHEMA_VERSION = 1
@@ -112,6 +113,18 @@ def _duplicates(d: DuplicateChange) -> dict[str, Any]:
     }
 
 
+def _multivariate(m: DomainClassifierResult) -> dict[str, Any]:
+    ranked = sorted(m.importance.items(), key=lambda kv: -kv[1])
+    return {
+        "auc": m.auc,
+        "p_value": m.p_value,
+        "n_train": m.n_train,
+        "n_test": m.n_test,
+        "columns": list(m.columns),
+        "importance": [{"column": c, "auc_drop": v} for c, v in ranked],
+    }
+
+
 def _column(c: ColumnReport, limit: int) -> dict[str, Any]:
     const = c.constant
     return {
@@ -153,6 +166,7 @@ def to_dict(comparison: Comparison, *, max_values: int = MAX_LISTED_VALUES) -> d
     for c in comparison.columns:
         counts[c.status.value] += 1
     schema = comparison.schema
+    mv = comparison.multivariate
     return {
         "schema_version": SCHEMA_VERSION,
         "ds_radar_version": __version__,
@@ -170,6 +184,7 @@ def to_dict(comparison: Comparison, *, max_values: int = MAX_LISTED_VALUES) -> d
         },
         "duplicates": _duplicates(comparison.duplicates),
         "table_findings": [_table_finding(f) for f in comparison.table_findings],
+        "multivariate": None if mv is None else _multivariate(mv),
         "columns": [_column(c, max_values) for c in comparison.columns],
         "ignored": list(comparison.ignored),
         "thresholds": asdict(comparison.thresholds),

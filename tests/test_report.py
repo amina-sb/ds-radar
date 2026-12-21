@@ -105,3 +105,21 @@ def test_infinite_range_bounds_become_null() -> None:
     assert entry["current_max"] == 4.0
     assert entry["above"] == 0
     json.dumps(entry, allow_nan=False)
+
+
+def test_multivariate_entry() -> None:
+    pytest.importorskip("sklearn")
+    rng = np.random.default_rng(3)
+    ref = customers(rng, 2_000, 0, "2026-10-01")
+    cur = customers(rng, 2_000, 2_000, "2026-11-01")
+    data = json.loads(to_json(compare(ref, cur, multivariate=True)))
+    mv = data["multivariate"]
+    assert set(mv) == {"auc", "p_value", "n_train", "n_test", "columns", "importance"}
+    assert mv["columns"] and sorted(e["column"] for e in mv["importance"]) == sorted(mv["columns"])
+    drops = [e["auc_drop"] for e in mv["importance"]]
+    assert drops == sorted(drops, reverse=True)
+    assert data["table_findings"][-1]["check"] == "multivariate"
+
+
+def test_multivariate_is_null_when_not_requested(drifted_comparison: Comparison) -> None:
+    assert to_dict(drifted_comparison)["multivariate"] is None
