@@ -345,3 +345,49 @@ def test_bad_config_exits_2(snapshots: dict[str, Path], tmp_path: Path, capsys: 
     code, _, err = _run([snapshots["ref"], snapshots["same"], "-c", tmp_path / "nope.json"], capsys)
     assert code == 2
     assert "cannot read" in err
+
+
+@pytest.fixture(scope="module")
+def broken_correlation(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    d = tmp_path_factory.mktemp("correlation")
+    rng = np.random.default_rng(5)
+    paths = (d / "ref.csv", d / "cur.csv")
+    for path, rho in zip(paths, (0.8, -0.8), strict=True):
+        x = rng.normal(size=3_000)
+        y = rho * x + np.sqrt(1 - rho**2) * rng.normal(size=3_000)
+        pd.DataFrame({"x": x, "y": y}).to_csv(path, index=False)
+    return paths
+
+
+def test_multivariate_flag_catches_a_broken_correlation(
+    broken_correlation: tuple[Path, Path], capsys: Capture
+) -> None:
+    pytest.importorskip("sklearn")
+    code, out, _ = _run(broken_correlation, capsys)
+    assert code == 0 and "classifier" not in out
+    code, out, _ = _run([*broken_correlation, "--multivariate"], capsys)
+    assert code == 1
+    assert out.startswith("status: DRIFT\n")
+    assert "(table)  drift  classifier AUC" in out
+
+
+def test_multivariate_from_the_config(
+    broken_correlation: tuple[Path, Path], tmp_path: Path, capsys: Capture
+) -> None:
+    pytest.importorskip("sklearn")
+    config = tmp_path / "radar.json"
+    config.write_text(json.dumps({"multivariate": True, "thresholds": {"auc_drift": 0.99}}))
+    code, out, _ = _run([*broken_correlation, "-c", config, "-f", "json"], capsys)
+    report = json.loads(out)
+    assert code == 0  # warn only: the AUC is below the raised drift level
+    assert report["status"] == "warn" and report["multivariate"]["auc"] > 0.55
+
+
+def test_multivariate_without_scikit_learn_exits_2(
+    broken_correlation: tuple[Path, Path], capsys: Capture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "sklearn", None)
+    monkeypatch.setitem(sys.modules, "sklearn.ensemble", None)
+    code, _, err = _run([*broken_correlation, "--multivariate"], capsys)
+    assert code == 2
+    assert 'pip install "ds-radar[multivariate]"' in err
