@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Integer key columns are skipped in the distribution checks like string
+  identifiers: at least 50 distinct integers that are sorted in row order or
+  fill at least 90% of their range (an auto-increment key, also when read as
+  float from a CSV with blanks). They still get the missing-value and constant
+  checks; `kinds` turns the detection off for a column.
+
 ## [0.2.0] - 2026-12-16
 
 Out-of-range check for numeric columns and comparison with the previous run's report.

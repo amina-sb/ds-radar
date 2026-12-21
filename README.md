@@ -152,13 +152,14 @@ for col in res.columns:
 ```
 
 `user_id` is recognised as an identifier and only checked for missing and
-constant values. Options:
+constant values; so is an integer key such as an auto-increment `order_id`
+(distinct integers, sorted or with few gaps). Options:
 
 | Argument | Purpose |
 | --- | --- |
 | `thresholds` | a `Thresholds` with the warn / drift levels and `alpha` for every column |
 | `overrides` | per-column `Thresholds`, or a dict of the fields to change (`{"psi_drift": 0.5}`) |
-| `kinds` | force `"numeric"` or `"categorical"`, e.g. for integer codes |
+| `kinds` | force `"numeric"` or `"categorical"`, e.g. for integer codes; a column with a set kind is never skipped as an identifier |
 | `ignore` | columns to leave out of every check, including duplicates |
 | `keys` | columns that identify a row, for the duplicate check |
 
