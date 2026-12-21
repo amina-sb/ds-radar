@@ -206,7 +206,7 @@ assert {c.column for c in diff.of(Change.NEW)} == {"spend"}
 
 Findings are matched by column and check, from the stored JSON alone, so the
 previous snapshot is not needed. On the command line this is `--previous`
-(below). Design notes are in [docs/design.md](docs/design.md), section 10.
+(below). Design notes are in [docs/design.md](docs/design.md), section 11.
 
 ## Command line
 

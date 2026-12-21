@@ -205,7 +205,7 @@ It exists because the drift metrics miss the most common way a numeric
 column breaks. A unit error, a missing scaling step or a sentinel such as
 `-999` in a few percent of rows moves those rows far away, but PSI and KS only
 see how much probability mass moved, and a few percent of it is not much
-(section 10, bundled example: 10% of incomes in thousands gives PSI 0.07 and
+(section 11, bundled example: 10% of incomes in thousands gives PSI 0.07 and
 KS 0.11). The range check sees exactly those rows.
 
 **Test.** Under no change the `n` reference and `m` current values are
@@ -403,7 +403,7 @@ neither sorted nor dense (put it in `ignore`).
 
 `overrides` takes either a full `Thresholds` for a column or a dict of the
 fields to change from the global thresholds. The dict form is what a config
-file produces in the CLI (section 10), and it means a column override does not silently
+file produces in the CLI (section 11), and it means a column override does not silently
 reset every other threshold to its default. Every column name in `ignore`,
 `overrides`, `kinds` and `keys` must exist in at least one snapshot; a typo
 raises instead of disabling a check.
@@ -412,7 +412,132 @@ Ignored columns are dropped before the schema diff and the duplicate check, so
 a per-row load timestamp, present in both snapshots, does not make every
 double-loaded row look unique.
 
-## 10. Reports and the command line (`report.py`, `render.py`, `cli.py`)
+## 10. Multivariate drift (`multivariate.py`)
+
+Every check above looks at one column. Two columns that were correlated and
+no longer are, or a plan that used to depend on the device and now does not,
+leave every marginal distribution unchanged, and `compare` reports `ok`.
+`domain_classifier_test` asks the joint question: can a model tell which
+snapshot a row came from?
+
+### The classifier two-sample test
+
+Label reference rows 0 and current rows 1, train a classifier on part of the
+rows, and score the rest (Friedman 2003; Lopez-Paz & Oquab 2017). If both
+snapshots come from the same distribution, no classifier can do better than
+chance on rows it has not seen, so the held-out ROC AUC is 0.5 up to noise.
+
+The held-out split is what gives an exact null without resampling. The model
+`f` is a function of the training rows only. Under the null, the held-out
+rows are i.i.d. draws from one distribution with labels attached at random,
+so the scores `f(x)` of held-out reference and current rows are exchangeable.
+The held-out AUC is the Mann-Whitney statistic of those scores scaled to
+[0, 1] (Hanley & McNeil 1982):
+
+    AUC = U / (n_0 n_1),   U = sum of current-row ranks - n_1 (n_1 + 1) / 2
+
+with midranks for ties, so a tie counts one half. Under the null `U` has the
+Mann-Whitney distribution (Mann & Whitney 1947), mean `n_0 n_1 / 2` and
+variance `n_0 n_1 (n_0 + n_1 + 1) / 12` without ties; the p-value is its upper
+tail (`scipy.stats.mannwhitneyu`, one-sided, with tie correction). With 500
+held-out rows per snapshot the null standard deviation of the AUC is
+`sqrt(1001 / (12 * 500 * 500)) = 0.018`, so an AUC of 0.55 is already about
+2.7 standard deviations out.
+
+Alternatives considered:
+
+- **Cross-fitting** (out-of-fold scores from K models) uses every row for
+  both training and testing and has more power, but scores from different
+  models are not exchangeable with each other, so the Mann-Whitney null no
+  longer holds. Fixing that needs a permutation test over the whole fit, K
+  times B model fits instead of one.
+- **A permutation test on the training AUC** has the same cost problem and
+  needs the model not to overfit, which a flexible model does.
+- **Kernel tests (MMD)** need a distance between rows that mixes numeric
+  and categorical columns, with missing values, on comparable scales; the
+  choice of that distance decides what the test can see.
+
+Half of the rows go to training by default (`test_size=0.5`). A larger
+training share gives a better model and a noisier AUC.
+
+### Model and features
+
+The classifier is scikit-learn's `HistGradientBoostingClassifier` (100
+iterations, 15 leaves, balanced class weights), an optional dependency. A
+linear model would miss the main use case: two standard normal columns whose
+correlation changes keep the same means and variances, and only a product
+term `x y` separates them; trees find that interaction without being given
+it. Gradient boosting also needs no scaling and handles missing values (a
+missing value is a split direction of its own) and categorical codes
+natively.
+
+- Numeric columns go in as floats; `+inf` and `-inf` become the largest and
+  smallest finite doubles, so they land in the outer bins rather than
+  failing the fit.
+- Categorical columns are encoded as codes of their 63 most frequent values
+  over both snapshots, with every other value pooled into one code and
+  missing kept missing. A new category that is frequent gets its own code;
+  many rare new ones raise the share of the pooled code. Values are compared
+  as strings, so `1` and `"1"` are one category.
+- By default the features are the columns `compare` would compare: shared,
+  the same kind in both snapshots, and not skipped as timestamps or
+  identifiers (section 9). A timestamp or a key separates two batches
+  perfectly and would make every comparison drift.
+- Each snapshot is subsampled to at most 20,000 rows (`max_rows`) before the
+  split. The test takes about 0.1 s at 5,000 rows per snapshot on a two-core
+  machine.
+
+### Which columns separate the snapshots
+
+A rejected test says the snapshots differ, not where. `importance` is the
+permutation importance (Breiman 2001) on the held-out rows: the mean drop in
+AUC when one column is shuffled across held-out rows, over `n_repeats`
+shuffles. Shuffling one column of a pair whose relation changed destroys the
+relation, so both columns of the pair show a large drop; a column the model
+does not use shows a drop near zero, sometimes slightly negative from noise.
+Correlated columns that carry the same information share the credit, so a
+low importance does not prove a column is unchanged.
+
+### Size and power
+
+`benchmarks/multivariate_power.py`, 500 replications per cell: two standard
+normal columns with correlation 0.5 in the reference and `rho_cur` in the
+current snapshot, plus one unrelated column. The marginals never change, so
+the univariate checks reject at their nominal rate at most. Share of
+replications with `p < alpha`:
+
+| rows per snapshot | `rho_cur` | alpha = 0.01 | alpha = 0.05 |
+| --- | --- | --- | --- |
+| 1,000 | 0.5 (null) | 0.004 | 0.038 |
+| 1,000 | 0.4 | 0.024 | 0.092 |
+| 1,000 | 0.3 | 0.108 | 0.286 |
+| 1,000 | 0.2 | 0.390 | 0.632 |
+| 1,000 | 0.0 | 0.960 | 0.986 |
+| 5,000 | 0.5 (null) | 0.020 | 0.064 |
+| 5,000 | 0.4 | 0.180 | 0.386 |
+| 5,000 | 0.3 | 0.948 | 0.982 |
+| 5,000 | 0.2 | 1.000 | 1.000 |
+| 5,000 | 0.0 | 1.000 | 1.000 |
+
+The null rows are within Monte Carlo error of the nominal level (the standard
+error of a 1% rate over 500 replications is 0.45 points, so 2.0% is 2.2 of
+them, and the two sample sizes together give 1.2% and 5.1%). Power grows
+quickly with the sample: a drop in correlation from 0.5 to 0.3 is found one
+time in ten at 1,000 rows and nineteen times in twenty at 5,000.
+
+### Limits
+
+- The test is only as good as the model. A change the model cannot represent
+  in 100 shallow trees, or one confined to a few rows, goes unnoticed.
+- It sees marginal changes too, so on a table with univariate drift it will
+  reject for the same reason; the importances then point at the columns the
+  univariate checks already flagged.
+- Half of the rows train the model, so its power is that of a test on half
+  the data.
+- Ungraded for now: the function returns the AUC and p-value, and `compare`
+  does not call it yet.
+
+## 11. Reports and the command line (`report.py`, `render.py`, `cli.py`)
 
 ### JSON layout
 
@@ -628,11 +753,12 @@ not see it. The example uses 22% (PSI 0.27, KS 0.22). This is what the range
 check (section 8) was added for; it grades the example's 22% of incomes below
 October's lowest as drift, and would grade 5% the same way.
 
-## 11. Known limitations
+## 12. Known limitations
 
-- All metrics are univariate. A change in the joint distribution with stable
-  marginals (two columns that used to be correlated and no longer are) is not
-  detected. A domain-classifier check is listed under Ideas in the roadmap.
+- The checks in `compare` are univariate. A change in the joint distribution
+  with stable marginals (two columns that used to be correlated and no longer
+  are) is only found by `domain_classifier_test` (section 10), which is not
+  yet part of the graded comparison.
 - PSI and JS distance depend on the bins; values computed with different
   `n_bins` are not comparable.
 - Infinite values in a numeric column fall into the outer bins for PSI, JS and
@@ -654,14 +780,25 @@ October's lowest as drift, and would grade 5% the same way.
 
 ## References
 
+- Breiman, L. (2001). Random forests. *Machine Learning*, 45(1), 5-32.
 - Cochran, W. G. (1954). Some methods for strengthening the common chi-square
   tests. *Biometrics*, 10(4), 417-451.
 - Endres, D. M., & Schindelin, J. E. (2003). A new metric for probability
   distributions. *IEEE Transactions on Information Theory*, 49(7), 1858-1860.
+- Friedman, J. H. (2003). On multivariate goodness-of-fit and two-sample
+  testing. *Proceedings of PHYSTAT2003*, SLAC, Stanford.
 - Gumbel, E. J., & von Schelling, H. (1950). The distribution of the number
   of exceedances. *Annals of Mathematical Statistics*, 21(2), 247-262.
+- Hanley, J. A., & McNeil, B. J. (1982). The meaning and use of the area
+  under a receiver operating characteristic (ROC) curve. *Radiology*, 143(1),
+  29-36.
 - Lin, J. (1991). Divergence measures based on the Shannon entropy. *IEEE
   Transactions on Information Theory*, 37(1), 145-151.
+- Lopez-Paz, D., & Oquab, M. (2017). Revisiting classifier two-sample tests.
+  *International Conference on Learning Representations (ICLR)*.
+- Mann, H. B., & Whitney, D. R. (1947). On a test of whether one of two random
+  variables is stochastically larger than the other. *Annals of Mathematical
+  Statistics*, 18(1), 50-60.
 - Siddiqi, N. (2006). *Credit Risk Scorecards: Developing and Implementing
   Intelligent Credit Scoring*. Wiley.
 - Wilks, S. S. (1941). Determination of sample sizes for setting tolerance

@@ -3,7 +3,7 @@
 Every check in :func:`ds_radar.compare.compare` looks at one column at a time,
 so a change in how columns relate to each other (two columns that used to be
 correlated and no longer are) passes unnoticed while every marginal stays put.
-The classifier two-sample test (Friedman 2004; Lopez-Paz & Oquab 2017) asks
+The classifier two-sample test (Friedman 2003; Lopez-Paz & Oquab 2017) asks
 the joint question directly: a model is trained on half of the rows to predict
 which snapshot a row came from, and the other half measures how well it
 separates them (ROC AUC).
