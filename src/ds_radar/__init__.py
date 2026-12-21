@@ -12,7 +12,7 @@ from ds_radar.metrics import (
 )
 from ds_radar.multivariate import DomainClassifierResult, domain_classifier_test
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "BinnedCounts",

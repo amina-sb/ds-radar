@@ -6,7 +6,8 @@ answers: *did anything change that should stop this pipeline?*
 Status legend: `[x]` done, `[ ]` planned.
 
 **Released:** 0.1.0 completes the MVP (stages 1-4); 0.2.0 adds the range check
-and the comparison with the previous run's report.
+and the comparison with the previous run's report; 0.3.0 adds integer key
+detection and the multivariate check.
 
 ## Stage 1 - Drift metrics (done)
 
@@ -63,7 +64,7 @@ and the comparison with the previous run's report.
       measured against the PSI levels (docs/design.md section 10), and show
       it in the text, Markdown, JSON and HTML reports
 - [x] `--multivariate` on the command line and in the config file
-- [ ] Release 0.3.0 (integer keys, multivariate check)
+- [x] Release 0.3.0 (integer keys, multivariate check)
 
 ## Ideas
 
