@@ -10,6 +10,7 @@ from ds_radar.metrics import (
     ks_test,
     psi,
 )
+from ds_radar.multivariate import DomainClassifierResult, domain_classifier_test
 
 __version__ = "0.2.0"
 
@@ -19,6 +20,7 @@ __all__ = [
     "ColumnKind",
     "ColumnReport",
     "Comparison",
+    "DomainClassifierResult",
     "DriftResult",
     "Finding",
     "FindingChange",
@@ -29,6 +31,7 @@ __all__ = [
     "chi_square_test",
     "compare",
     "diff_reports",
+    "domain_classifier_test",
     "infer_kind",
     "js_distance",
     "ks_test",

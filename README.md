@@ -15,7 +15,8 @@ pip install "ds-radar @ git+https://github.com/amina-sb/ds-radar"
 ```
 
 Requires Python 3.10+, NumPy, SciPy and pandas; add `[parquet]` after the
-package name to read Parquet files. To work on the code or run the bundled
+package name to read Parquet files, and `[multivariate]` for the
+multivariate drift test (scikit-learn). To work on the code or run the bundled
 example:
 
 ```bash
@@ -165,6 +166,46 @@ constant values; so is an integer key such as an auto-increment `order_id`
 
 Why the defaults are what they are is in [docs/design.md](docs/design.md),
 section 9.
+
+## Multivariate drift
+
+The checks above look at one column at a time. A relation between columns can
+change while every column keeps its distribution: here two columns stop being
+correlated, and `compare` sees nothing. `domain_classifier_test` trains a
+classifier on half of the rows to tell the snapshots apart and measures on the
+other half how well it does (held-out ROC AUC, 0.5 = indistinguishable, with
+an exact Mann-Whitney p-value):
+
+```python
+import numpy as np
+import pandas as pd
+from ds_radar import compare, domain_classifier_test
+
+rng = np.random.default_rng(3)
+
+
+def snapshot(n, rho):
+    x = rng.normal(size=n)
+    y = rho * x + np.sqrt(1 - rho**2) * rng.normal(size=n)
+    return pd.DataFrame({"x": x, "y": y, "z": rng.normal(size=n)})
+
+
+ref, cur = snapshot(5_000, 0.6), snapshot(5_000, 0.0)
+print(f"compare: {compare(ref, cur).status.value}")
+res = domain_classifier_test(ref, cur)
+print(f"held-out AUC {res.auc:.3f}, p={res.p_value:.1e}")
+for column, drop in sorted(res.importance.items(), key=lambda kv: -kv[1]):
+    print(f"  {column}: AUC drops {drop:.3f} when shuffled")
+```
+
+`compare` reports `ok`; the classifier reaches a held-out AUC of 0.65
+(p around 1e-77), and shuffling `x` or `y` costs it 0.15 each because either
+one breaks the relation, while `z` costs nothing. By default the classifier uses the columns `compare` would compare,
+leaving out timestamps and identifiers, which separate two batches by
+construction. It needs scikit-learn (`pip install "ds-radar[multivariate]"`)
+and is not yet part of the graded comparison or the command line. Derivation,
+model choice and measured power are in [docs/design.md](docs/design.md),
+section 10.
 
 ## Compare with the previous run
 
