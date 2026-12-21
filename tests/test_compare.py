@@ -191,6 +191,57 @@ def test_small_categorical_column_is_not_mistaken_for_an_identifier() -> None:
     assert compare(ref, ref).column("city").skipped is None
 
 
+def test_auto_increment_key_is_skipped_like_a_string_identifier() -> None:
+    rng = np.random.default_rng(15)
+    ref = pd.DataFrame({"order_id": np.arange(1, 2_001), "amount": rng.gamma(2.0, 30.0, 2_000)})
+    cur = pd.DataFrame({"order_id": np.arange(2_001, 4_001), "amount": rng.gamma(2.0, 30.0, 2_000)})
+    res = compare(ref, cur)
+    key = res.column("order_id")
+    assert key.skipped == "identifier-like: distinct integers in row order"
+    assert key.drift == {} and key.value_range is None
+    assert res.status is Status.OK
+
+    shuffled = compare(ref.sample(frac=1.0, random_state=0), cur).column("order_id")
+    assert shuffled.skipped == "identifier-like: distinct integers filling 100% of their range"
+
+
+def test_integer_key_with_missing_values_read_as_float_is_skipped() -> None:
+    ids = np.arange(500, dtype=float)
+    ids[::25] = np.nan  # how a CSV reader stores an integer column with gaps
+    ref = pd.DataFrame({"id": ids})
+    cur = pd.DataFrame({"id": ids + 500})
+    assert compare(ref, cur).column("id").skipped == (
+        "identifier-like: distinct integers in row order"
+    )
+
+
+def test_integer_features_are_not_mistaken_for_identifiers() -> None:
+    rng = np.random.default_rng(16)
+    # all distinct, but neither sorted nor dense
+    amount = rng.choice(np.arange(1_000, 500_000), size=300, replace=False)
+    n_orders = rng.poisson(3.2, 2_000)  # repeated values
+    short = np.arange(30)  # sorted and distinct, but too few values
+    for values in (amount, n_orders, short):
+        df = pd.DataFrame({"x": values})
+        assert compare(df, df).column("x").skipped is None
+
+
+def test_explicit_numeric_kind_turns_off_identifier_detection() -> None:
+    ref = pd.DataFrame({"rank": np.arange(1_000)})
+    assert compare(ref, ref).column("rank").skipped is not None
+    forced = compare(ref, ref, kinds={"rank": "numeric"}).column("rank")
+    assert forced.skipped is None and "ks" in forced.drift
+
+
+def test_skipped_integer_key_still_gets_quality_checks() -> None:
+    ref = pd.DataFrame({"id": np.arange(1_000)})
+    cur = pd.DataFrame({"id": np.zeros(1_000, dtype=int)})  # a default filled in upstream
+    c = compare(ref, cur).column("id")
+    assert c.skipped is not None
+    assert c.status is Status.DRIFT
+    assert {f.check for f in c.findings} == {"missing", "constant"}
+
+
 def test_per_column_override_loosens_one_column_only() -> None:
     rng = np.random.default_rng(11)
     ref = _frame(rng, 5_000).assign(income=rng.normal(50, 10, 5_000))

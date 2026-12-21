@@ -19,6 +19,7 @@ from dataclasses import dataclass, field, fields, replace
 from enum import Enum
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from ds_radar.binning import BinnedCounts, ColumnKind, bin_columns, infer_kind
@@ -224,6 +225,34 @@ def _duplicate_finding(d: DuplicateChange, t: Thresholds) -> Finding:
 # reference values is distinct and it has at least ID_MIN_UNIQUE of them.
 ID_UNIQUE_RATIO = 0.95
 ID_MIN_UNIQUE = 50
+# A numeric column is treated as an identifier when its reference values are at least
+# ID_MIN_UNIQUE distinct integers that are sorted in row order or fill at least this
+# share of the integers between their minimum and maximum.
+ID_MIN_DENSITY = 0.9
+
+
+def _numeric_identifier_reason(values: pd.Series) -> str | None:
+    """Why ``values`` (non-missing) look like an integer key, if they do.
+
+    Distinct integers alone are not enough: a whole-dollar amount over a few
+    hundred rows is often all distinct. A key is also either written in the
+    order it was assigned or, when shuffled, leaves few gaps; a feature is
+    neither.
+    """
+    n = len(values)
+    if n < ID_MIN_UNIQUE:
+        return None
+    x = values.to_numpy(dtype=np.float64)
+    if not np.all(np.isfinite(x)) or not np.array_equal(x, np.round(x)):
+        return None
+    if np.unique(x).size != n:
+        return None
+    if values.is_monotonic_increasing or values.is_monotonic_decreasing:
+        return "identifier-like: distinct integers in row order"
+    density = n / (x.max() - x.min() + 1)
+    if density >= ID_MIN_DENSITY:
+        return f"identifier-like: distinct integers filling {density:.0%} of their range"
+    return None
 
 
 def _skip_reason(ref: pd.Series, kind: ColumnKind, *, check_identifier: bool) -> str | None:
@@ -245,6 +274,8 @@ def _skip_reason(ref: pd.Series, kind: ColumnKind, *, check_identifier: bool) ->
         n_unique = values.nunique()
         if n_unique >= ID_MIN_UNIQUE and n_unique >= ID_UNIQUE_RATIO * len(values):
             return f"identifier-like: {n_unique / len(values):.0%} of reference values are distinct"
+    if check_identifier and kind is ColumnKind.NUMERIC:
+        return _numeric_identifier_reason(ref.dropna())
     return None
 
 
