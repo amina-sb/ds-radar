@@ -52,9 +52,13 @@ and the comparison with the previous run's report.
       text, Markdown and HTML reports, and `--fail-on-new` to gate on regressions only
 - [x] Release 0.2.0 (range check, previous-run comparison)
 
+## After 0.2.0
+
+- [x] Skip integer key columns (distinct integers, sorted or dense) in the
+      distribution checks, like string identifiers
+
 ## Ideas
 
-- Detect numeric identifiers (monotone, all distinct) in addition to string ones
 - Weight columns by importance instead of worst-of grading
 - Drift on a sample with a confidence interval for very large tables
 - Time-sliced comparison (many snapshots, drift over time)
