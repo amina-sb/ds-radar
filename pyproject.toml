@@ -25,8 +25,10 @@ dependencies = ["numpy>=1.23", "scipy>=1.9", "pandas>=1.5"]
 
 [project.optional-dependencies]
 parquet = ["pyarrow>=12"]
+multivariate = ["scikit-learn>=1.2"]
 dev = [
     "pyarrow>=12",
+    "scikit-learn>=1.2",
     "pytest>=7.4",
     "pytest-cov>=4.1",
     "ruff>=0.4",
@@ -66,3 +68,7 @@ disallow_any_generics = true
 no_implicit_reexport = true
 warn_unused_ignores = true
 warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*"]
+ignore_missing_imports = true
