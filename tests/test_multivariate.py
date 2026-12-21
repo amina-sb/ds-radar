@@ -3,6 +3,7 @@ import pandas as pd
 import pytest
 
 from ds_radar import compare
+from ds_radar.binning import ColumnKind
 
 pytest.importorskip("sklearn")
 
@@ -91,7 +92,7 @@ def test_timestamps_identifiers_and_kind_changes_are_left_out_by_default() -> No
 
 def test_missing_values_and_infinities_are_encoded() -> None:
     ref = pd.Series([1.0, np.nan, np.inf, -np.inf])
-    x, categorical = _encode(ref, pd.Series([2.0]))
+    x, categorical = _encode(ref, pd.Series([2.0]), ColumnKind.NUMERIC)
     assert not categorical
     assert np.isnan(x[1]) and np.isfinite(x[[0, 2, 3, 4]]).all()
     assert x[2] > 1e300 and x[3] < -1e300
@@ -99,12 +100,26 @@ def test_missing_values_and_infinities_are_encoded() -> None:
 
 def test_rare_categories_are_pooled_and_missing_stays_missing() -> None:
     ref = pd.Series(["a"] * 10 + [f"r{i}" for i in range(200)] + [None])
-    x, categorical = _encode(ref, pd.Series(["a", "new"]))
+    x, categorical = _encode(ref, pd.Series(["a", "new"]), ColumnKind.CATEGORICAL)
     assert categorical
     assert np.isnan(x[210])
     codes = x[~np.isnan(x)]
     assert codes.max() == MAX_CATEGORIES - 1 and len(np.unique(codes)) == MAX_CATEGORIES
     assert x[0] == 0.0  # the most frequent category gets the first code
+
+
+def test_kinds_encode_a_numeric_code_column_as_categories() -> None:
+    rng = np.random.default_rng(8)
+    n = 2_000
+    # region codes whose order means nothing: only codes 1 and 7 swap their
+    # share of the second column's high values
+    region = rng.choice([1, 4, 7, 9], n)
+    ref = pd.DataFrame({"region": region, "v": rng.normal(size=n) + (region == 1)})
+    cur = pd.DataFrame({"region": region, "v": rng.normal(size=n) + (region == 7)})
+    x, categorical = _encode(ref["region"], cur["region"], ColumnKind.CATEGORICAL)
+    assert categorical and set(np.unique(x)) == {0.0, 1.0, 2.0, 3.0}
+    res = domain_classifier_test(ref, cur, kinds={"region": "categorical"})
+    assert res.p_value < 1e-6 and res.importance["region"] > 0.05
 
 
 def test_results_are_reproducible_for_a_seed() -> None:
