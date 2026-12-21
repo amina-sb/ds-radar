@@ -12,9 +12,20 @@ All notable changes to this project are documented here. The format follows
   multivariate drift. Gradient boosting is trained on half of the rows to tell
   the snapshots apart; the held-out ROC AUC comes with an exact Mann-Whitney
   p-value and a permutation importance per column. Needs scikit-learn (the new
-  `multivariate` extra); not yet part of `compare` or the command line.
+  `multivariate` extra). `kinds` sets how columns are encoded.
+- `compare(..., multivariate=True)` runs it on the compared columns as the
+  table finding `multivariate`, graded on the held-out AUC
+  (`Thresholds.auc_warn` / `auc_drift`, 0.55 / 0.60) and gated by its p-value;
+  a flagged finding names the columns that separate the snapshots most.
+  `Comparison.multivariate` holds the result.
+- `--multivariate` on the command line and `"multivariate": true` in the config
+  file. Without scikit-learn the command exits 2 with the install hint.
+- The JSON report has a top-level `multivariate` object (AUC, p-value, columns,
+  importances); the Markdown and HTML reports list the importances.
 - `benchmarks/multivariate_power.py`: size and power of that test on a
-  correlation change (docs/design.md, section 10).
+  correlation change; `benchmarks/multivariate_thresholds.py`: the AUC it
+  reaches on changes of known size, behind the default AUC levels
+  (docs/design.md, section 10).
 
 ### Changed
 

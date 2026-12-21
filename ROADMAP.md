@@ -59,9 +59,11 @@ and the comparison with the previous run's report.
 - [x] Multivariate drift: classifier two-sample test with an exact held-out
       Mann-Whitney p-value and per-column permutation importance
       (`domain_classifier_test`, docs/design.md section 10)
-- [ ] Run it from `compare` as a graded table finding (opt-in) and show it in
-      the text, Markdown, JSON and HTML reports
-- [ ] `--multivariate` on the command line
+- [x] Run it from `compare` as a graded table finding (opt-in), AUC levels
+      measured against the PSI levels (docs/design.md section 10), and show
+      it in the text, Markdown, JSON and HTML reports
+- [x] `--multivariate` on the command line and in the config file
+- [ ] Release 0.3.0 (integer keys, multivariate check)
 
 ## Ideas
 
