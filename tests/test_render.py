@@ -317,3 +317,41 @@ def test_html_shows_the_value_range_of_numeric_columns() -> None:
     page = to_html(compare(ref, cur))
     assert "range: reference 12,000 to 360,000, current 12 to 360,000" in page
     assert page.count("range: reference") == 1  # not for the categorical column
+
+
+@pytest.fixture(scope="module")
+def broken_correlation() -> Comparison:
+    pytest.importorskip("sklearn")
+    rng = np.random.default_rng(21)
+
+    def snapshot(rho: float) -> pd.DataFrame:
+        x = rng.normal(size=3_000)
+        y = rho * x + np.sqrt(1 - rho**2) * rng.normal(size=3_000)
+        return pd.DataFrame({"x": x, "y": y, "noise": rng.normal(size=3_000)})
+
+    return compare(snapshot(0.8), snapshot(-0.8), multivariate=True)
+
+
+def test_markdown_lists_the_multivariate_importances(broken_correlation: Comparison) -> None:
+    page = to_markdown(broken_correlation)
+    line = next(ln for ln in page.splitlines() if ln.startswith("- multivariate:"))
+    assert re.match(r"- multivariate: AUC drop when a column is shuffled: `[xy]` 0\.\d{3}", line)
+    assert re.search(r"`noise` -?0\.\d{3}$", line)  # least important, listed last
+    assert "- **drift** classifier AUC" in page
+
+
+def test_html_importance_table_links_to_columns(broken_correlation: Comparison) -> None:
+    page = to_html(broken_correlation)
+    _check_tags(page)
+    assert '<details class="bins" open><summary>Multivariate check' in page
+    section = page.split("Multivariate check")[1].split("</details>")[0]
+    linked = re.findall(r'<a href="#(col-\d+)"><code>(\w+)</code></a>', section)
+    assert [name for _, name in linked][2] == "noise"
+    for anchor, name in linked:
+        assert f'id="{anchor}"' in page
+        assert page.split(f'id="{anchor}"')[1].split("</summary>")[0].count(f"<code>{name}</code>")
+
+
+def test_no_importances_without_the_multivariate_check(drifted_comparison: Comparison) -> None:
+    assert "multivariate" not in to_markdown(drifted_comparison)
+    assert "Multivariate check" not in to_html(drifted_comparison)

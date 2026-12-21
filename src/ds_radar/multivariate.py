@@ -22,7 +22,7 @@ without being told where to look.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -81,10 +81,10 @@ def default_columns(reference: pd.DataFrame, current: pd.DataFrame) -> list[str]
     return out
 
 
-def _encode(ref: pd.Series, cur: pd.Series) -> tuple[NDArray[np.float64], bool]:
+def _encode(ref: pd.Series, cur: pd.Series, kind: ColumnKind) -> tuple[NDArray[np.float64], bool]:
     """Both snapshots of one column as floats, and whether the codes are categories."""
     both = pd.concat([ref, cur], ignore_index=True)
-    if infer_kind(ref) is ColumnKind.NUMERIC:
+    if kind is ColumnKind.NUMERIC:
         x = both.to_numpy(dtype=np.float64, na_value=np.nan)
         big = np.finfo(np.float64).max
         return np.nan_to_num(x, nan=np.nan, posinf=big, neginf=-big), False
@@ -116,6 +116,7 @@ def domain_classifier_test(
     current: pd.DataFrame,
     *,
     columns: Sequence[str] | None = None,
+    kinds: Mapping[str, ColumnKind | str] | None = None,
     max_rows: int = 20_000,
     test_size: float = 0.5,
     n_repeats: int = 5,
@@ -123,7 +124,10 @@ def domain_classifier_test(
 ) -> DomainClassifierResult:
     """Test whether the joint distribution of ``columns`` differs between snapshots.
 
-    ``columns`` defaults to :func:`default_columns`. Each snapshot is randomly
+    ``columns`` defaults to :func:`default_columns`. ``kinds`` sets how a
+    column is encoded, as in :func:`~ds_radar.compare.compare`: a numeric code
+    column given as categorical gets one code per value instead of thresholds
+    on its numbers. Other columns are encoded by their inferred kind. Each snapshot is randomly
     cut to at most ``max_rows`` rows, then split into a training and a
     held-out part (``test_size`` of the rows) separately, so both parts keep
     the snapshots' proportions. ``n_repeats`` shuffles per column are averaged
@@ -156,7 +160,8 @@ def domain_classifier_test(
     rng = np.random.default_rng(seed)
     ref = reference.sample(n=min(len(reference), max_rows), random_state=rng)
     cur = current.sample(n=min(len(current), max_rows), random_state=rng)
-    encoded = [_encode(ref[c], cur[c]) for c in cols]
+    forced = {str(c): ColumnKind(k) for c, k in (kinds or {}).items()}
+    encoded = [_encode(ref[c], cur[c], forced.get(c) or infer_kind(ref[c])) for c in cols]
     x = np.column_stack([e[0] for e in encoded])
     categorical = np.array([e[1] for e in encoded])
     y = np.r_[np.zeros(len(ref), dtype=bool), np.ones(len(cur), dtype=bool)]

@@ -3,6 +3,7 @@ import pandas as pd
 import pytest
 
 from ds_radar import compare
+from ds_radar.binning import ColumnKind
 
 pytest.importorskip("sklearn")
 
@@ -91,7 +92,7 @@ def test_timestamps_identifiers_and_kind_changes_are_left_out_by_default() -> No
 
 def test_missing_values_and_infinities_are_encoded() -> None:
     ref = pd.Series([1.0, np.nan, np.inf, -np.inf])
-    x, categorical = _encode(ref, pd.Series([2.0]))
+    x, categorical = _encode(ref, pd.Series([2.0]), ColumnKind.NUMERIC)
     assert not categorical
     assert np.isnan(x[1]) and np.isfinite(x[[0, 2, 3, 4]]).all()
     assert x[2] > 1e300 and x[3] < -1e300
@@ -99,12 +100,26 @@ def test_missing_values_and_infinities_are_encoded() -> None:
 
 def test_rare_categories_are_pooled_and_missing_stays_missing() -> None:
     ref = pd.Series(["a"] * 10 + [f"r{i}" for i in range(200)] + [None])
-    x, categorical = _encode(ref, pd.Series(["a", "new"]))
+    x, categorical = _encode(ref, pd.Series(["a", "new"]), ColumnKind.CATEGORICAL)
     assert categorical
     assert np.isnan(x[210])
     codes = x[~np.isnan(x)]
     assert codes.max() == MAX_CATEGORIES - 1 and len(np.unique(codes)) == MAX_CATEGORIES
     assert x[0] == 0.0  # the most frequent category gets the first code
+
+
+def test_kinds_encode_a_numeric_code_column_as_categories() -> None:
+    rng = np.random.default_rng(8)
+    n = 2_000
+    # region codes whose order means nothing: only codes 1 and 7 swap their
+    # share of the second column's high values
+    region = rng.choice([1, 4, 7, 9], n)
+    ref = pd.DataFrame({"region": region, "v": rng.normal(size=n) + (region == 1)})
+    cur = pd.DataFrame({"region": region, "v": rng.normal(size=n) + (region == 7)})
+    x, categorical = _encode(ref["region"], cur["region"], ColumnKind.CATEGORICAL)
+    assert categorical and set(np.unique(x)) == {0.0, 1.0, 2.0, 3.0}
+    res = domain_classifier_test(ref, cur, kinds={"region": "categorical"})
+    assert res.p_value < 1e-6 and res.importance["region"] > 0.05
 
 
 def test_results_are_reproducible_for_a_seed() -> None:
@@ -135,3 +150,65 @@ def test_invalid_arguments_raise() -> None:
         domain_classifier_test(df, df.head(10))
     with pytest.raises(ValueError, match="no columns"):
         domain_classifier_test(df[[]], df[[]])
+
+
+def test_compare_grades_the_classifier_as_a_table_finding() -> None:
+    rng = np.random.default_rng(10)
+    ref, cur = _correlated(rng, 4_000, 0.8), _correlated(rng, 4_000, -0.8)
+    res = compare(ref, cur, multivariate=True)
+    finding = res.table_findings[-1]
+    assert finding.check == "multivariate" and finding.column is None
+    assert finding.status.value == "drift" and res.status.value == "drift"
+    assert res.multivariate is not None and finding.value == res.multivariate.auc
+    named = finding.message.split("separated most by ")[1]
+    assert sorted(named.split(", ")) == ["'x'", "'y'"]
+    # the columns themselves are unchanged
+    assert res.flagged() == []
+
+
+def test_compare_without_multivariate_has_no_such_finding() -> None:
+    rng = np.random.default_rng(11)
+    res = compare(_correlated(rng, 300, 0.8), _correlated(rng, 300, -0.8))
+    assert res.multivariate is None
+    assert all(f.check != "multivariate" for f in res.table_findings)
+
+
+def test_compare_multivariate_ok_on_the_same_distribution() -> None:
+    rng = np.random.default_rng(12)
+    res = compare(_correlated(rng, 1_000, 0.5), _correlated(rng, 1_000, 0.5), multivariate=True)
+    finding = res.table_findings[-1]
+    assert finding.status.value == "ok"
+    assert finding.message.startswith("classifier AUC 0.") and "separated" not in finding.message
+
+
+def test_compare_multivariate_uses_the_compared_columns_and_kinds() -> None:
+    rng = np.random.default_rng(13)
+    n = 1_000
+    df = pd.DataFrame(
+        {
+            "order_id": np.arange(n),
+            "region": rng.choice([1, 4, 7, 9], n),
+            "amount": rng.gamma(2.0, 20.0, n),
+            "note": ["x"] * n,
+        }
+    )
+    cur = df.assign(order_id=np.arange(n, 2 * n))
+    res = compare(df, cur, kinds={"region": "categorical"}, ignore=["note"], multivariate=True)
+    assert res.multivariate is not None
+    assert res.multivariate.columns == ["region", "amount"]
+
+
+def test_compare_multivariate_not_run_on_small_snapshots() -> None:
+    rng = np.random.default_rng(14)
+    res = compare(_correlated(rng, 30, 0.5), _correlated(rng, 30, 0.5), multivariate=True)
+    finding = res.table_findings[-1]
+    assert res.multivariate is None
+    assert finding.status.value == "ok" and finding.message.startswith("not run: each snapshot")
+
+
+def test_compare_multivariate_seed_is_reproducible() -> None:
+    rng = np.random.default_rng(15)
+    ref, cur = _correlated(rng, 600, 0.5), _correlated(rng, 600, 0.2)
+    a = compare(ref, cur, multivariate=True, seed=3).multivariate
+    b = compare(ref, cur, multivariate=True, seed=3).multivariate
+    assert a == b

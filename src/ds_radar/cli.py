@@ -112,6 +112,12 @@ def _parser() -> argparse.ArgumentParser:
         help="exit with status 1 when the overall status is at least this (default: %(default)s)",
     )
     g.add_argument(
+        "--multivariate",
+        action="store_true",
+        help="also test whether a classifier can tell the snapshots apart, which sees changes "
+        "in how columns relate; needs scikit-learn (pip install 'ds-radar[multivariate]')",
+    )
+    g.add_argument(
         "--previous",
         metavar="FILE",
         help="JSON report of the previous run; the report starts with what changed since it. "
@@ -192,15 +198,19 @@ def _run(args: argparse.Namespace) -> Comparison:
     current = _read(args.current, dates)
     if is_text_format(args.reference) and is_text_format(args.current):
         reference, current = align_inferred_dtypes(reference, current)
-    return compare(
-        reference,
-        current,
-        thresholds=thresholds,
-        overrides=cfg.overrides,
-        kinds=kinds,
-        ignore=ignore,
-        keys=keys,
-    )
+    try:
+        return compare(
+            reference,
+            current,
+            thresholds=thresholds,
+            overrides=cfg.overrides,
+            kinds=kinds,
+            ignore=ignore,
+            keys=keys,
+            multivariate=args.multivariate or cfg.multivariate,
+        )
+    except ImportError as e:
+        raise InputError(str(e)) from None
 
 
 def _render(res: Comparison, diff: ReportDiff | None, fmt: str, args: argparse.Namespace) -> str:

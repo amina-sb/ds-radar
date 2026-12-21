@@ -145,6 +145,11 @@ def test_thresholds_are_validated() -> None:
         Thresholds(psi_warn=0.3, psi_drift=0.2)
     with pytest.raises(ValueError, match="alpha"):
         Thresholds(alpha=0.0)
+    # an AUC below 0.5 is a classifier worse than chance, not a level of drift
+    with pytest.raises(ValueError, match="auc_warn"):
+        Thresholds(auc_warn=0.4)
+    with pytest.raises(ValueError, match="auc_warn"):
+        Thresholds(auc_warn=0.7, auc_drift=0.6)
 
 
 def test_worst_status() -> None:

@@ -11,12 +11,14 @@ long command line::
         "comment": {"ignore": true}
       },
       "keys": ["order_id"],
-      "dates": ["created_at"]
+      "dates": ["created_at"],
+      "multivariate": true
     }
 
 ``thresholds`` changes the global :class:`~ds_radar.compare.Thresholds`.
 Each entry under ``columns`` may set ``kind``, ``ignore`` and any threshold
 field, which is applied on top of the global thresholds for that column only.
+``multivariate`` turns on the classifier two-sample test (``--multivariate``).
 Unknown keys are errors, so a typo cannot silently turn a check off.
 """
 
@@ -32,7 +34,7 @@ from ds_radar.compare import Thresholds
 
 __all__ = ["Config", "parse_config", "read_config"]
 
-_TOP_LEVEL = {"thresholds", "columns", "keys", "dates", "ignore"}
+_TOP_LEVEL = {"thresholds", "columns", "keys", "dates", "ignore", "multivariate"}
 _THRESHOLD_FIELDS = {f.name for f in fields(Thresholds)}
 
 
@@ -44,6 +46,7 @@ class Config:
     ignore: list[str] = field(default_factory=list)
     keys: list[str] | None = None
     dates: list[str] = field(default_factory=list)
+    multivariate: bool = False
 
 
 def _names(value: object, where: str) -> list[str]:
@@ -76,6 +79,9 @@ def parse_config(data: object) -> Config:
     ignore = _names(data.get("ignore", []), "ignore")
     keys = _names(data["keys"], "keys") if "keys" in data else None
     dates = _names(data.get("dates", []), "dates")
+    multivariate = data.get("multivariate", False)
+    if not isinstance(multivariate, bool):
+        raise ValueError("multivariate must be true or false")
 
     columns = data.get("columns", {})
     if not isinstance(columns, dict):
@@ -100,7 +106,7 @@ def parse_config(data: object) -> Config:
                 ignore.append(name)
         if entry:
             overrides[name] = _thresholds(entry, where)
-    return Config(thresholds, overrides, kinds, ignore, keys, dates)
+    return Config(thresholds, overrides, kinds, ignore, keys, dates, multivariate)
 
 
 def read_config(path: str | Path) -> Config:

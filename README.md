@@ -196,16 +196,26 @@ res = domain_classifier_test(ref, cur)
 print(f"held-out AUC {res.auc:.3f}, p={res.p_value:.1e}")
 for column, drop in sorted(res.importance.items(), key=lambda kv: -kv[1]):
     print(f"  {column}: AUC drops {drop:.3f} when shuffled")
+
+graded = compare(ref, cur, multivariate=True)
+print(f"compare(multivariate=True): {graded.status.value}")
+print(next(f.message for f in graded.table_findings if f.check == "multivariate"))
 ```
 
 `compare` reports `ok`; the classifier reaches a held-out AUC of 0.65
 (p around 1e-77), and shuffling `x` or `y` costs it 0.15 each because either
-one breaks the relation, while `z` costs nothing. By default the classifier uses the columns `compare` would compare,
-leaving out timestamps and identifiers, which separate two batches by
-construction. It needs scikit-learn (`pip install "ds-radar[multivariate]"`)
-and is not yet part of the graded comparison or the command line. Derivation,
-model choice and measured power are in [docs/design.md](docs/design.md),
-section 10.
+one breaks the relation, while `z` costs nothing. By default the classifier
+uses the columns `compare` would compare, leaving out timestamps and
+identifiers, which separate two batches by construction. It needs
+scikit-learn (`pip install "ds-radar[multivariate]"`).
+
+`compare(..., multivariate=True)` runs the same test and grades it as a table
+finding on the held-out AUC (`auc_warn` 0.55, `auc_drift` 0.60, gated by the
+p-value like every other check). The example comparison becomes `drift`, with
+the finding "classifier AUC 0.652, p<0.001; separated most by 'x', 'y'". On
+the command line the check is `--multivariate`. Derivation, model choice,
+measured power and how the AUC levels were chosen are in
+[docs/design.md](docs/design.md), section 10.
 
 ## Compare with the previous run
 
@@ -294,7 +304,8 @@ Settings that belong to a pipeline go in a JSON file passed with `--config`:
     "comment": {"ignore": true}
   },
   "keys": ["order_id"],
-  "dates": ["created_at"]
+  "dates": ["created_at"],
+  "multivariate": true
 }
 ```
 

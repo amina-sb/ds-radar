@@ -24,6 +24,7 @@ def test_full_config() -> None:
             "keys": ["order_id"],
             "dates": ["created_at"],
             "ignore": ["debug"],
+            "multivariate": True,
         }
     )
     assert cfg.thresholds.alpha == 0.001
@@ -34,6 +35,7 @@ def test_full_config() -> None:
     assert cfg.ignore == ["debug", "note"]
     assert cfg.keys == ["order_id"]
     assert cfg.dates == ["created_at"]
+    assert cfg.multivariate
 
 
 def test_ignore_false_is_allowed() -> None:
@@ -56,6 +58,7 @@ def test_ignore_false_is_allowed() -> None:
         ({"columns": {"x": {"psi": 0.2}}}, "unknown threshold(s) in columns.x"),
         ({"keys": "id"}, "keys must be a list"),
         ({"dates": [1]}, "dates must be a list"),
+        ({"multivariate": "yes"}, "multivariate must be true or false"),
     ],
 )
 def test_invalid_configs(data: object, message: str) -> None:

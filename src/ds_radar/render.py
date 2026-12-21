@@ -16,6 +16,7 @@ import numpy as np
 from ds_radar.binning import BinnedCounts, ColumnKind
 from ds_radar.compare import ColumnReport, Comparison, Finding, Status
 from ds_radar.history import Change, FindingChange, ReportDiff
+from ds_radar.multivariate import DomainClassifierResult
 
 
 def _ordered(comparison: Comparison) -> list[ColumnReport]:
@@ -78,6 +79,15 @@ def _was(status: Status | None) -> str:
 
 
 # ---------------------------------------------------------------- plain text
+
+
+# The Markdown report lists the importances of this many columns; the HTML
+# report and the JSON have all of them.
+MAX_LISTED_IMPORTANCE = 5
+
+
+def _importance(mv: DomainClassifierResult) -> list[tuple[str, float]]:
+    return sorted(mv.importance.items(), key=lambda kv: -kv[1])
 
 
 def to_text(
@@ -198,6 +208,10 @@ def to_markdown(
         out += _markdown_diff(diff)
     out += ["## Table", ""]
     out += [f"- **{f.status.value}** {_md(f.message)}" for f in comparison.table_findings]
+    if comparison.multivariate is not None:
+        ranked = _importance(comparison.multivariate)[:MAX_LISTED_IMPORTANCE]
+        drops = ", ".join(f"`{_md(c)}` {v:.3f}" for c, v in ranked)
+        out.append(f"- multivariate: AUC drop when a column is shuffled: {drops}")
     if comparison.ignored:
         out.append(f"- ignored: {', '.join(f'`{c}`' for c in comparison.ignored)}")
 
@@ -473,6 +487,24 @@ def _column_section(c: ColumnReport, anchor: str) -> str:
     return "".join(out)
 
 
+def _html_importance(comparison: Comparison, anchors: dict[str, str]) -> str:
+    mv = comparison.multivariate
+    if mv is None:
+        return ""
+    finding = next(f for f in comparison.table_findings if f.check == "multivariate")
+    is_open = " open" if finding.status is not Status.OK else ""
+    rows = "".join(
+        f'<tr><td><a href="#{anchors[c]}"><code>{_e(c)}</code></a></td>'
+        f'<td class="num">{v:.3f}</td></tr>'
+        for c, v in _importance(mv)
+    )
+    return (
+        f'<details class="bins"{is_open}><summary>Multivariate check: drop in held-out AUC '
+        f"when a column is shuffled ({mv.n_test} held-out rows)</summary>"
+        f'<table><tr><th>Column</th><th class="num">AUC drop</th></tr>{rows}</table></details>'
+    )
+
+
 def _html_status(status: Status | None) -> str:
     return '<span class="meta">absent</span>' if status is None else _pill(status)
 
@@ -536,8 +568,11 @@ def to_html(
     if comparison.ignored:
         names = ", ".join(f"<code>{_e(c)}</code>" for c in comparison.ignored)
         out.append(f'<li><span class="meta">ignored:</span> {names}</li>')
+    out.append("</ul>")
+    if comparison.multivariate is not None:
+        by_name = {c.column: anchors[id(c)] for c in ordered}
+        out.append(_html_importance(comparison, by_name))
     out += [
-        "</ul>",
         "<h2>Columns</h2>",
         '<div class="scroll"><table><tr><th>Column</th><th>Kind</th><th>Status</th>'
         '<th class="num">PSI</th><th class="num">KS</th><th>Missing</th><th>Notes</th></tr>',
