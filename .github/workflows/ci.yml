@@ -36,6 +36,9 @@ jobs:
           ds-radar examples/data/applications_2026-10.csv examples/data/applications_2026-11.csv \
             --config examples/radar.json --fail-on never -o report.html
           test -s report.html
+          ds-radar examples/data/applications_2026-10.csv examples/data/applications_2026-11.csv \
+            --config examples/radar.json --multivariate --fail-on never -f json -o mv.json
+          python -c "import json; assert json.load(open('mv.json'))['multivariate']['auc'] > 0.5"
       - name: Gate the bundled example on changes since a previous report
         run: |
           set -- examples/data/applications_2026-10.csv examples/data/applications_2026-11.csv \
