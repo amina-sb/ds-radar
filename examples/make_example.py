@@ -29,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 
 SEED = 20261101
 N_ROWS = 3_000
@@ -39,6 +40,11 @@ EMPLOYMENT = ["salaried", "self_employed", "contract", "retired"]
 EMPLOYMENT_P = [0.62, 0.18, 0.12, 0.08]
 CHANNELS = ["web", "mobile", "branch", "partner"]
 CHANNEL_P = [0.45, 0.30, 0.15, 0.10]
+
+
+def _with_missing(rng: np.random.Generator, values: NDArray[np.float64], share: float) -> pd.Series:
+    """Nullable integer column with a random ``share`` of values missing."""
+    return pd.Series(np.where(rng.random(len(values)) < share, np.nan, values)).astype("Int64")
 
 
 def _applications(rng: np.random.Generator, first_id: int, month: str) -> pd.DataFrame:
@@ -55,9 +61,7 @@ def _applications(rng: np.random.Generator, first_id: int, month: str) -> pd.Dat
             "channel": rng.choice(CHANNELS, n, p=CHANNEL_P),
             "employment_type": rng.choice(EMPLOYMENT, n, p=EMPLOYMENT_P),
             "annual_income": income.round(-2).astype(np.int64),
-            "credit_score": pd.array(
-                np.where(rng.random(n) < 0.02, np.nan, score.round()), dtype="Int64"
-            ),
+            "credit_score": _with_missing(rng, score.round(), 0.02),
             "loan_amount": ((rng.lognormal(9.6, 0.6, n) / 500).round() * 500 + 1_000).astype(
                 np.int64
             ),
