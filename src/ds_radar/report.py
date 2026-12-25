@@ -1,4 +1,5 @@
-"""Plain-data form of a :class:`~ds_radar.compare.Comparison`.
+"""Plain-data form of a :class:`~ds_radar.compare.Comparison`, and of a
+:class:`~ds_radar.periods.PeriodComparison` (``"mode": "periods"``).
 
 :func:`to_dict` turns a comparison into nested dicts and lists of JSON types
 only, so it can be written with :func:`json.dumps`, stored next to a pipeline
@@ -23,6 +24,7 @@ import pandas as pd
 
 from ds_radar.compare import ColumnReport, Comparison, Finding, Status
 from ds_radar.multivariate import DomainClassifierResult
+from ds_radar.periods import PeriodComparison
 from ds_radar.quality import CardinalityChange, DuplicateChange, MissingChange, RangeChange
 
 SCHEMA_VERSION = 1
@@ -194,3 +196,62 @@ def to_dict(comparison: Comparison, *, max_values: int = MAX_LISTED_VALUES) -> d
 def to_json(comparison: Comparison, *, indent: int | None = 2, **kwargs: Any) -> str:
     """:func:`to_dict` serialised with :func:`json.dumps`; ``kwargs`` go to :func:`to_dict`."""
     return json.dumps(to_dict(comparison, **kwargs), indent=indent, allow_nan=False)
+
+
+def periods_to_dict(
+    result: PeriodComparison, *, max_values: int = MAX_LISTED_VALUES
+) -> dict[str, Any]:
+    """A :class:`~ds_radar.periods.PeriodComparison` as JSON-compatible data.
+
+    ``periods`` lists every period with its full comparison in the layout of
+    :func:`to_dict` (``null`` for a period that was not compared); ``columns``
+    summarises each column over the periods, with the label of its onset.
+    """
+    from ds_radar import __version__
+
+    statuses = result.statuses()
+    latest = result.latest.comparison
+    assert latest is not None
+    columns = []
+    for name in statuses.index:
+        onset = result.onset(name)
+        row = list(statuses.loc[name])
+        columns.append(
+            {
+                "column": name,
+                "latest": latest.column(name).status.value,
+                "onset": None if onset is None else onset.label,
+                "periods_flagged": sum(s in (Status.WARN.value, Status.DRIFT.value) for s in row),
+                "statuses": row,
+            }
+        )
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "ds_radar_version": __version__,
+        "mode": "periods",
+        "status": result.status.value,
+        "time_column": result.time_column,
+        "freq": result.freq,
+        "min_rows": result.min_rows,
+        "missing_time": result.missing_time,
+        "latest": result.latest.label,
+        "columns": columns,
+        "periods": [
+            {
+                "label": p.label,
+                "start": p.start.isoformat(),
+                "end": p.end.isoformat(),
+                "n_rows": p.n_rows,
+                "status": None if p.status is None else p.status.value,
+                "comparison": (
+                    None if p.comparison is None else to_dict(p.comparison, max_values=max_values)
+                ),
+            }
+            for p in result.periods
+        ],
+    }
+
+
+def periods_to_json(result: PeriodComparison, *, indent: int | None = 2, **kwargs: Any) -> str:
+    """:func:`periods_to_dict` serialised with :func:`json.dumps`."""
+    return json.dumps(periods_to_dict(result, **kwargs), indent=indent, allow_nan=False)

@@ -39,6 +39,12 @@ jobs:
           ds-radar examples/data/applications_2026-10.csv examples/data/applications_2026-11.csv \
             --config examples/radar.json --multivariate --fail-on never -f json -o mv.json
           python -c "import json; assert json.load(open('mv.json'))['multivariate']['auc'] > 0.5"
+      - name: Compare the bundled example week by week
+        run: |
+          ds-radar examples/data/applications_2026-10.csv examples/data/applications_2026-11.csv \
+            --config examples/radar.json --by-period submitted_at --freq W \
+            --fail-on never -f json -o weekly.json
+          python -c "import json; r = json.load(open('weekly.json')); assert r['mode'] == 'periods' and len(r['periods']) == 6"
       - name: Gate the bundled example on changes since a previous report
         run: |
           set -- examples/data/applications_2026-10.csv examples/data/applications_2026-11.csv \

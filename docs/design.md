@@ -840,7 +840,113 @@ not see it. The example uses 22% (PSI 0.27, KS 0.22). This is what the range
 check (section 8) was added for; it grades the example's 22% of incomes below
 October's lowest as drift, and would grade 5% the same way.
 
-## 12. Known limitations
+## 12. Comparing by period (`periods.py`)
+
+`compare` answers whether a current table differs from the reference. A table
+that spans several days or months (a backfill, a month of appended batches)
+raises a second question: since when? `compare_periods` slices the current
+table by a timestamp column into calendar periods and runs `compare` on each
+slice against the whole reference.
+
+### Slicing
+
+Periods are pandas `Period`s of a given alias (`D`, `W`, `M`, `Q`, ...), so
+they follow the calendar: a month is a month, a week runs Monday to Sunday.
+Fixed-width windows from the first timestamp were the alternative; they are
+easier to define for "every 36 hours" but produce labels nobody uses
+("2026-11-03 07:12 to 2026-11-04 19:12") and shift whenever the first row
+changes. Time-zone-aware timestamps are sliced by their local calendar, which
+is what "the 1st of December" means to the people who own the data; slicing
+UTC instants would move evening rows in New York to the next day.
+
+Every period between the first and the last timestamp is listed, not only the
+ones that have rows. A day with no data in a daily pipeline is itself a
+finding, and leaving it out of the grid would make the days on each side look
+adjacent. Listing every period needs a bound: a single timestamp decades off
+(a 1970 default for an unknown date) turns a month of daily data into tens of
+thousands of empty periods. Above 1,000 periods the function
+raises and names the range, which points at the bad timestamp; a longer period
+alias is the other way out.
+
+Rows without a timestamp belong to no period. They are counted in
+`missing_time` and shown in the report rather than dropped silently; a share
+of rows losing their timestamp is usually its own upstream problem, and the
+single-snapshot `compare` would report it on the time column's missing rate.
+
+### Short periods
+
+Periods with fewer than `min_rows` rows (default 100) are listed with their
+row count but not compared. The constant-column check is not gated by a test
+(section 9) and misfires on a few rows: a column with two common values
+"becomes constant" in a slice of three rows, which is graded `drift`. The
+gated checks are safe on small slices but have little power there, so a short
+period mostly adds a cell that says nothing. 100 rows is about where the
+expected PSI of an unchanged column with ten bins, against a 5,000-row
+reference, drops below the warn level: `9 * (1/100 + 1/5000) = 0.092`
+(section 9).
+
+### Onset
+
+`onset(column)` is the first period from which the column is flagged in every
+compared period up to the latest one, passing over periods that were not
+compared. It is defined from the latest period backwards because the question
+it answers is operational: the problem that is there now, how long has it been
+there? A column that was flagged on two days last week and is fine today has
+no onset; its flagged periods are still in the grid and in
+`PeriodComparison.flagged()`. The first flagged period would be the
+alternative definition, but one chance flag early in a long series would then
+date every later problem to it.
+
+### False alarms over many periods
+
+Each period is a full comparison graded at `alpha`, so the chance that *some*
+period is flagged grows with the number of periods. How fast depends on the
+period size, because a check fires only when the effect size reaches its
+threshold *and* its test is significant (section 9).
+`benchmarks/period_false_alarms.py` draws every period from the reference's
+distribution (six columns, a 5,000-row reference, 200 runs per row), so every
+flag is a false alarm:
+
+| Periods | Rows per period | `alpha` | Runs with a flagged period | Periods flagged |
+| ---: | ---: | --- | ---: | ---: |
+| 1 | 200 | 0.01 | 6.0% | 6.0% |
+| 7 | 200 | 0.01 | 29.0% | 4.7% |
+| 7 | 200 | 0.01 / 7 | 4.0% | 0.6% |
+| 30 | 200 | 0.01 | 79.5% | 5.5% |
+| 30 | 200 | 0.01 / 30 | 5.0% | 0.2% |
+| 1, 7, 30 | 2,000 | 0.01 | 0.0% | 0.0% |
+
+At 2,000 rows per period, noise does not reach the effect thresholds (PSI
+0.1, KS 0.125, a 1% out-of-range share), so the tests never get to decide and
+the number of periods does not matter. At 200 rows the thresholds are within
+reach of noise, the tests are what holds the line, and about 5% of periods
+are flagged: each period runs 23 gated checks (missing rate, PSI, KS or new
+categories and out-of-range share per column, plus duplicates), each at
+`alpha = 0.01`. Over 30 such periods, four runs in five have a flagged day. Dividing
+`alpha` by the number of periods (Bonferroni) brings that back to 4-5%.
+
+`compare_periods` does not divide `alpha` itself. A period's grade then means
+the same as a standalone comparison of that slice, which is what a reader of
+the period table expects, and it does not change when the window is extended
+by a day. When the worst period gates a pipeline (`--by-period` with
+`--fail-on`) and periods are small, lower `--alpha` by the number of periods,
+or use a longer period. `onset` is less exposed than the worst status: only a
+chance flag in the latest period produces one, and it is then dated to that
+period (or a few before, if they were flagged by chance too).
+
+### Limitations
+
+- Every period is compared with the same reference. Data with a seasonal
+  pattern (weekend traffic, month-end batches) is flagged on the periods that
+  differ from the reference's mix; comparing each period with the previous one
+  is listed under Ideas in the roadmap.
+- The periods are graded independently. A small change that persists across
+  many periods is not pooled into stronger evidence; comparing the whole
+  window with `compare` does that.
+- A reference without the time column is fine (it is left out of every check),
+  but the reference is not sliced: it is one snapshot.
+
+## 13. Known limitations
 
 - The column checks are univariate. A change in the joint distribution with
   stable marginals (two columns that used to be correlated and no longer are)

@@ -66,10 +66,20 @@ detection and the multivariate check.
 - [x] `--multivariate` on the command line and in the config file
 - [x] Release 0.3.0 (integer keys, multivariate check)
 
+## After 0.3.0
+
+- [x] Compare a current table period by period against the reference
+      (`compare_periods`): onset of each problem, gaps and short periods
+      listed, text / Markdown / JSON reports, `--by-period` on the command line
+- [ ] HTML report by period: a column-by-period status grid linked to each
+      period's details
+- [ ] Release 0.4.0 (comparison by period)
+
 ## Ideas
 
 - Weight columns by importance instead of worst-of grading
 - Drift on a sample with a confidence interval for very large tables
-- Time-sliced comparison (many snapshots, drift over time)
+- Compare each period with the previous one instead of a fixed reference,
+  for seasonal data where only sudden changes matter
 - Optional bin counts in the JSON report, so a stored report can be re-drawn
 - Rust or Go core for the binning pass, only if profiling shows it matters

@@ -10,6 +10,10 @@ stop a pipeline:
 With ``--previous``, the report starts with what changed since the previous
 run's JSON report, and ``--fail-on-new`` applies ``--fail-on`` to the new and
 worsened findings only, so a known problem stops the pipeline once.
+
+With ``--by-period COL``, the current snapshot is compared with the reference
+one calendar period of ``COL`` at a time and ``--fail-on`` applies to the worst
+period.
 """
 
 from __future__ import annotations
@@ -28,9 +32,11 @@ from ds_radar.binning import ColumnKind
 from ds_radar.compare import Comparison, Status, Thresholds, compare
 from ds_radar.config import Config, read_config
 from ds_radar.history import ReportDiff, diff_reports, read_report
+from ds_radar.periods import PeriodComparison, compare_periods
 from ds_radar.readers import align_inferred_dtypes, is_text_format, read_snapshot
 from ds_radar.render import to_html, to_markdown, to_text
-from ds_radar.report import to_dict, to_json
+from ds_radar.render_periods import periods_to_markdown, periods_to_text
+from ds_radar.report import periods_to_json, to_dict, to_json
 
 __all__ = ["main"]
 
@@ -130,6 +136,29 @@ def _parser() -> argparse.ArgumentParser:
         "(on a first run, every finding is new)",
     )
 
+    g = p.add_argument_group("periods")
+    g.add_argument(
+        "--by-period",
+        metavar="COL",
+        help="compare the current snapshot one calendar period of this timestamp column at a "
+        "time, to see when a change started",
+    )
+    g.add_argument(
+        "--freq",
+        default="D",
+        metavar="F",
+        help="period length for --by-period, a pandas period alias such as D, W, M or Q "
+        "(default: %(default)s)",
+    )
+    g.add_argument(
+        "--min-rows",
+        type=int,
+        default=100,
+        metavar="N",
+        help="with --by-period: compare only periods with at least this many rows "
+        "(default: %(default)s)",
+    )
+
     g = p.add_argument_group("output")
     g.add_argument(
         "-f",
@@ -177,7 +206,7 @@ def _previous(path: str) -> dict[str, Any] | None:
         raise InputError(f"cannot read {path}: {e.strerror or e}") from None
 
 
-def _run(args: argparse.Namespace) -> Comparison:
+def _run(args: argparse.Namespace) -> Comparison | PeriodComparison:
     cfg = _config(args.config)
     flags: dict[str, ColumnKind] = {}
     for c in _names(args.categorical):
@@ -189,31 +218,54 @@ def _run(args: argparse.Namespace) -> Comparison:
     kinds = {**cfg.kinds, **flags}
     ignore = cfg.ignore + [c for c in _names(args.ignore) if c not in cfg.ignore]
     dates = cfg.dates + [c for c in _names(args.dates) if c not in cfg.dates]
+    # the reference need not have the time column: it is left out of the checks
+    current_dates = dates
+    if args.by_period is not None and args.by_period not in dates:
+        current_dates = [*dates, args.by_period]
     keys = _names(args.keys) or cfg.keys
     thresholds = cfg.thresholds
     if args.alpha is not None:
         thresholds = replace(thresholds, alpha=args.alpha)
 
     reference = _read(args.reference, dates)
-    current = _read(args.current, dates)
+    current = _read(args.current, current_dates)
     if is_text_format(args.reference) and is_text_format(args.current):
         reference, current = align_inferred_dtypes(reference, current)
+    options: dict[str, Any] = {
+        "thresholds": thresholds,
+        "overrides": cfg.overrides,
+        "kinds": kinds,
+        "ignore": ignore,
+        "keys": keys,
+        "multivariate": args.multivariate or cfg.multivariate,
+    }
     try:
-        return compare(
-            reference,
-            current,
-            thresholds=thresholds,
-            overrides=cfg.overrides,
-            kinds=kinds,
-            ignore=ignore,
-            keys=keys,
-            multivariate=args.multivariate or cfg.multivariate,
-        )
+        if args.by_period is not None:
+            return compare_periods(
+                reference,
+                current,
+                time_column=args.by_period,
+                freq=args.freq,
+                min_rows=args.min_rows,
+                **options,
+            )
+        return compare(reference, current, **options)
     except ImportError as e:
         raise InputError(str(e)) from None
 
 
-def _render(res: Comparison, diff: ReportDiff | None, fmt: str, args: argparse.Namespace) -> str:
+def _render(
+    res: Comparison | PeriodComparison,
+    diff: ReportDiff | None,
+    fmt: str,
+    args: argparse.Namespace,
+) -> str:
+    if isinstance(res, PeriodComparison):
+        if fmt == "json":
+            return periods_to_json(res) + "\n"
+        if fmt == "markdown":
+            return periods_to_markdown(res, title=args.title)
+        return periods_to_text(res, verbose=args.verbose)
     if fmt == "json":
         # the comparison alone, so this report can be the next run's --previous
         return to_json(res) + "\n"
@@ -229,10 +281,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.fail_on_new and args.previous is None:
         parser.error("--fail-on-new needs --previous")
+    if args.by_period is not None and args.previous is not None:
+        parser.error("--previous cannot be combined with --by-period")
     fmt = args.format
     if fmt is None:
         suffix = Path(args.output).suffix.lower() if args.output else ""
         fmt = _SUFFIX_FORMAT.get(suffix, "text")
+    if args.by_period is not None and fmt == "html":
+        parser.error("--by-period has no HTML report yet; use text, markdown or json")
     try:
         # read before comparing: fail fast on a bad file, and allow --previous
         # and --output to be the same file
@@ -243,7 +299,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 file=sys.stderr,
             )
         res = _run(args)
-        diff = None if previous is None else diff_reports(previous, to_dict(res))
+        diff = None
+        if previous is not None and isinstance(res, Comparison):
+            diff = diff_reports(previous, to_dict(res))
         report = _render(res, diff, fmt, args)
         if args.output:
             Path(args.output).write_text(report, encoding="utf-8")

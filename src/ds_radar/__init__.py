@@ -11,6 +11,7 @@ from ds_radar.metrics import (
     psi,
 )
 from ds_radar.multivariate import DomainClassifierResult, domain_classifier_test
+from ds_radar.periods import Period, PeriodComparison, compare_periods
 
 __version__ = "0.3.0"
 
@@ -24,12 +25,15 @@ __all__ = [
     "DriftResult",
     "Finding",
     "FindingChange",
+    "Period",
+    "PeriodComparison",
     "ReportDiff",
     "Status",
     "Thresholds",
     "bin_columns",
     "chi_square_test",
     "compare",
+    "compare_periods",
     "diff_reports",
     "domain_classifier_test",
     "infer_kind",
