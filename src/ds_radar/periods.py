@@ -86,12 +86,26 @@ class PeriodComparison:
             key=lambda s: s.rank,
         )
 
-    def _columns(self) -> list[str]:
+    @property
+    def columns(self) -> list[str]:
+        """Columns compared in at least one period, in table order."""
         names: dict[str, None] = {}
         for p in self.compared:
             assert p.comparison is not None
             names.update((c.column, None) for c in p.comparison.columns)
         return list(names)
+
+    def column_statuses(self, column: str) -> list[Status | None]:
+        """Status of ``column`` in every period, ``None`` where it was not compared."""
+        out: list[Status | None] = []
+        for p in self.periods:
+            report = None
+            if p.comparison is not None:
+                report = next((c for c in p.comparison.columns if c.column == column), None)
+            out.append(None if report is None else report.status)
+        if all(s is None for s in out):
+            raise KeyError(column)
+        return out
 
     def statuses(self) -> pd.DataFrame:
         """Status of every column (rows) in every period (columns).
@@ -99,7 +113,7 @@ class PeriodComparison:
         Cells hold ``"ok"``, ``"warn"`` or ``"drift"``, and ``None`` for
         periods that were not compared.
         """
-        names = self._columns()
+        names = self.columns
         row = {name: i for i, name in enumerate(names)}
         cells: list[list[str | None]] = [[None] * len(self.periods) for _ in names]
         for j, p in enumerate(self.periods):
@@ -117,7 +131,7 @@ class PeriodComparison:
         finding, e.g. ``"ks"`` for a categorical column.
         """
         out = pd.DataFrame(
-            np.nan, index=self._columns(), columns=[p.label for p in self.periods], dtype=float
+            np.nan, index=self.columns, columns=[p.label for p in self.periods], dtype=float
         )
         for p in self.compared:
             assert p.comparison is not None
@@ -135,12 +149,13 @@ class PeriodComparison:
         that went away has no onset. A column in no compared period raises
         ``KeyError``.
         """
-        if column not in self._columns():
-            raise KeyError(column)
         start: Period | None = None
-        for p in reversed(self.compared):
-            assert p.comparison is not None
-            if p.comparison.column(column).status.rank < at_least.rank:
+        for p, status in zip(
+            reversed(self.periods), reversed(self.column_statuses(column)), strict=True
+        ):
+            if status is None:
+                continue
+            if status.rank < at_least.rank:
                 break
             start = p
         return start
@@ -151,7 +166,7 @@ class PeriodComparison:
         for p in self.compared:
             assert p.comparison is not None
             hit.update((name, None) for name in p.comparison.flagged(at_least))
-        return [c for c in self._columns() if c in hit]
+        return [c for c in self.columns if c in hit]
 
 
 def _period_labels(times: pd.Series, freq: str) -> pd.Series:

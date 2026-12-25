@@ -209,20 +209,19 @@ def periods_to_dict(
     """
     from ds_radar import __version__
 
-    statuses = result.statuses()
     latest = result.latest.comparison
     assert latest is not None
     columns = []
-    for name in statuses.index:
+    for name in result.columns:
         onset = result.onset(name)
-        row = list(statuses.loc[name])
+        row = result.column_statuses(name)
         columns.append(
             {
                 "column": name,
                 "latest": latest.column(name).status.value,
                 "onset": None if onset is None else onset.label,
-                "periods_flagged": sum(s in (Status.WARN.value, Status.DRIFT.value) for s in row),
-                "statuses": row,
+                "periods_flagged": sum(s is not None and s is not Status.OK for s in row),
+                "statuses": [None if s is None else s.value for s in row],
             }
         )
     return {
