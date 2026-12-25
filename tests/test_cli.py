@@ -391,3 +391,76 @@ def test_multivariate_without_scikit_learn_exits_2(
     code, _, err = _run([*broken_correlation, "--multivariate"], capsys)
     assert code == 2
     assert 'pip install "ds-radar[multivariate]"' in err
+
+
+@pytest.fixture(scope="module")
+def months(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    d = tmp_path_factory.mktemp("months")
+    rng = np.random.default_rng(1)
+    customers(rng, N, 0, "2026-10-01").to_csv(d / "ref.csv", index=False)
+    november = customers(rng, 2_000, N, "2026-11-01")
+    december = customers(rng, 2_000, N + 2_000, "2026-12-01")
+    december["age"] += 8.0
+    pd.concat([november, december]).to_csv(d / "cur.csv", index=False)
+    pd.read_csv(d / "ref.csv").drop(columns="signup_at").to_csv(d / "untimed.csv", index=False)
+    return {"ref": d / "ref.csv", "cur": d / "cur.csv", "untimed": d / "untimed.csv"}
+
+
+def test_by_period_shows_when_a_column_started_to_drift(
+    months: dict[str, Path], capsys: Capture
+) -> None:
+    args = [months["ref"], months["cur"], "--by-period", "signup_at", "--freq", "M"]
+    code, out, _ = _run(args, capsys)
+    assert code == 1
+    lines = out.splitlines()
+    assert lines[0] == "status: DRIFT (worst period); latest period 2026-12: DRIFT"
+    assert "2 periods of 'M' by 'signup_at', 2 compared" in lines[1]
+    age = next(line for line in lines if line.startswith("age"))
+    assert age.split()[1] == ".D" and age.endswith("flagged since 2026-12")
+
+
+def test_by_period_json_and_markdown(
+    months: dict[str, Path], capsys: Capture, tmp_path: Path
+) -> None:
+    base = [months["ref"], months["cur"], "--by-period", "signup_at", "--freq", "M"]
+    code, _, err = _run([*base, "--fail-on", "never", "-o", tmp_path / "r.json"], capsys)
+    assert code == 0 and "ds-radar: drift, report written to" in err
+    data = json.loads((tmp_path / "r.json").read_text())
+    assert data["mode"] == "periods" and [p["label"] for p in data["periods"]] == [
+        "2026-11",
+        "2026-12",
+    ]
+    assert next(c for c in data["columns"] if c["column"] == "age")["onset"] == "2026-12"
+    code, out, _ = _run([*base, "-f", "markdown", "--title", "By month"], capsys)
+    assert out.startswith("# By month\n") and "| `age` | drift | 2026-12 | 1 |" in out
+
+
+def test_by_period_rejects_previous_and_html(
+    months: dict[str, Path], capsys: Capture, tmp_path: Path
+) -> None:
+    base = [str(months["ref"]), str(months["cur"]), "--by-period", "signup_at"]
+    for extra in (["--previous", str(tmp_path / "p.json")], ["-o", str(tmp_path / "r.html")]):
+        with pytest.raises(SystemExit) as e:
+            main([*base, *extra])
+        assert e.value.code == 2
+    assert "--previous cannot be combined with --by-period" in capsys.readouterr().err
+
+
+def test_by_period_input_errors(months: dict[str, Path], capsys: Capture) -> None:
+    base = [months["ref"], months["cur"]]
+    code, _, err = _run([*base, "--by-period", "nope"], capsys)
+    assert code == 2 and "cur.csv: no column(s) ['nope']" in err
+    code, _, err = _run([*base, "--by-period", "signup_at", "--min-rows", "10000"], capsys)
+    assert code == 2 and "no period of 'D' has at least 10000 rows" in err
+
+
+def test_by_period_needs_no_time_column_in_the_reference(
+    months: dict[str, Path], capsys: Capture
+) -> None:
+    args = [months["untimed"], months["cur"], "--by-period", "signup_at", "--freq", "M"]
+    code, out, _ = _run([*args, "-v"], capsys)
+    assert code == 1
+    # neither compared nor reported as an added column
+    assert not any(line.startswith("signup_at") for line in out.splitlines())
+    assert "was added" not in out
+    assert next(line for line in out.splitlines() if line.startswith("age")).split()[1] == ".D"
