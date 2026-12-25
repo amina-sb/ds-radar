@@ -12,7 +12,8 @@ All notable changes to this project are documented here. The format follows
   into calendar periods (`freq`, a pandas period alias) and compare each
   period with the reference. Gaps and periods below `min_rows` are listed but
   not compared; rows without a timestamp are counted. `PeriodComparison`
-  gives the column-by-period `statuses()` and `values(check)`, `onset()` (the
+  gives each column's status per period (`column_statuses()`), the
+  column-by-period tables `statuses()` and `values(check)`, `onset()` (the
   first period from which a column stays flagged up to the latest one) and
   `flagged()`.
 - Reports by period: `render_periods.periods_to_text` (one character per
