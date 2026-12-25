@@ -259,6 +259,61 @@ Findings are matched by column and check, from the stored JSON alone, so the
 previous snapshot is not needed. On the command line this is `--previous`
 (below). Design notes are in [docs/design.md](docs/design.md), section 11.
 
+## Compare period by period
+
+When the current table spans days or months (a backfill, a month of appended
+batches), `compare_periods` slices it by a timestamp column and compares each
+period with the same reference. It answers *since when* a column has been
+off, and whether it still is:
+
+```python
+import numpy as np
+import pandas as pd
+from ds_radar import Status, compare_periods
+from ds_radar.render_periods import periods_to_text
+
+rng = np.random.default_rng(3)
+
+
+def orders(n, start, days, price_scale=1.0):
+    return pd.DataFrame(
+        {
+            "created_at": pd.Timestamp(start) + pd.to_timedelta(rng.uniform(0, days, n), "D"),
+            "price": rng.lognormal(3, 0.5, n) * price_scale,
+            "channel": rng.choice(["web", "app"], n, p=[0.6, 0.4]),
+        }
+    )
+
+
+ref = orders(5_000, "2026-10-01", 31)
+cur = pd.concat(
+    [
+        orders(1_800, "2026-11-01", 6),
+        orders(1_200, "2026-11-07", 4, price_scale=1.4),  # prices up 40% from the 7th
+    ]
+)
+res = compare_periods(ref, cur, time_column="created_at", freq="D")
+print(periods_to_text(res))
+assert res.onset("price", Status.DRIFT).label == "2026-11-07"
+```
+
+```text
+status: DRIFT (worst period); latest period 2026-11-10: DRIFT
+rows: 5000 reference, 3000 current in 10 periods of 'D' by 'created_at', 10 compared
+
+       2026-11-01 .. 2026-11-10
+price  ......DDDD  drift in the latest period, flagged since 2026-11-07
+```
+
+Every period between the first and last timestamp is listed, so a day without
+data shows up as a period with no rows; periods with fewer than `min_rows`
+rows (100 by default) are listed but not compared. Other keyword arguments go
+to `compare`. `res.statuses()` and `res.values("psi")` give column-by-period
+tables. On the command line this is `--by-period created_at --freq D`
+(below). Each period is graded at the same `alpha`, so the more periods, the
+more likely one of them is flagged by chance; docs/design.md, section 12, has
+measured rates and when to lower `alpha`.
+
 ## Command line
 
 ```bash
@@ -293,6 +348,18 @@ the new one is written, so both options can name the same file. If the file
 does not exist yet (the first run), there is nothing to compare with: the
 command says so on stderr and gates on every finding.
 
+To see when a change started in a table that spans several periods:
+
+```bash
+ds-radar train.csv backfill.csv --by-period created_at --freq W -o weekly.md
+```
+
+Each week of `backfill.csv` is compared with `train.csv`; `--fail-on` applies
+to the worst week and `--min-rows` sets the smallest week that is compared.
+The time column is parsed as timestamps in the current file and need not be in
+the reference. Reports by period are text, Markdown or JSON; `--previous` does
+not combine with `--by-period`.
+
 Settings that belong to a pipeline go in a JSON file passed with `--config`:
 
 ```json
@@ -312,7 +379,9 @@ Settings that belong to a pipeline go in a JSON file passed with `--config`:
 Command-line `--ignore`, `--dates`, `--categorical` and `--numeric` add to the
 file; `--keys` and `--alpha` replace it. From Python, the same reports come
 from `ds_radar.render.to_text` / `to_markdown` / `to_html` and
-`ds_radar.report.to_json`.
+`ds_radar.report.to_json`; for a comparison by period, from
+`ds_radar.render_periods.periods_to_text` / `periods_to_markdown` and
+`ds_radar.report.periods_to_json`.
 
 ## License
 
