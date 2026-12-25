@@ -99,14 +99,16 @@ class PeriodComparison:
         Cells hold ``"ok"``, ``"warn"`` or ``"drift"``, and ``None`` for
         periods that were not compared.
         """
-        out = pd.DataFrame(
-            None, index=self._columns(), columns=[p.label for p in self.periods], dtype=object
+        names = self._columns()
+        row = {name: i for i, name in enumerate(names)}
+        cells: list[list[str | None]] = [[None] * len(self.periods) for _ in names]
+        for j, p in enumerate(self.periods):
+            if p.comparison is not None:
+                for c in p.comparison.columns:
+                    cells[row[c.column]][j] = c.status.value
+        return pd.DataFrame(
+            cells, index=names, columns=[p.label for p in self.periods], dtype=object
         )
-        for p in self.compared:
-            assert p.comparison is not None
-            for c in p.comparison.columns:
-                out.loc[c.column, p.label] = c.status.value
-        return out
 
     def values(self, check: str) -> pd.DataFrame:
         """Value of one check (``"psi"``, ``"ks"``, ``"missing"``, ...) per column and period.
