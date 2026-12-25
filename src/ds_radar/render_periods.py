@@ -8,8 +8,6 @@ table.
 
 from __future__ import annotations
 
-import pandas as pd
-
 from ds_radar.compare import Status
 from ds_radar.periods import Period, PeriodComparison
 from ds_radar.render import _md
@@ -52,21 +50,17 @@ def _skipped_line(res: PeriodComparison, limit: int = 10) -> str | None:
     return f"not compared, fewer than {res.min_rows} rows: {shown}{more}"
 
 
-def _row(statuses: pd.DataFrame, column: str) -> list[str | None]:
-    return list(statuses.loc[column])
+def _n_flagged(res: PeriodComparison, column: str) -> int:
+    return sum(s is not None and s is not Status.OK for s in res.column_statuses(column))
 
 
-def _n_flagged(statuses: pd.DataFrame, column: str) -> int:
-    return sum(s in (Status.WARN.value, Status.DRIFT.value) for s in _row(statuses, column))
-
-
-def _since(res: PeriodComparison, statuses: pd.DataFrame, column: str) -> str:
+def _since(res: PeriodComparison, column: str) -> str:
     """Latest status of ``column`` and since when it holds, or how often it was flagged."""
     latest = res.latest.comparison
     assert latest is not None
     status = latest.column(column).status
     if status is Status.OK:
-        n = _n_flagged(statuses, column)
+        n = _n_flagged(res, column)
         if n == 0:
             return "ok in every period"
         return f"ok in the latest period, flagged in {_plural(n, 'period')}"
@@ -92,8 +86,7 @@ def periods_to_text(res: PeriodComparison, *, verbose: bool = False) -> str:
     if skipped:
         lines.append(skipped)
 
-    statuses = res.statuses()
-    names = list(statuses.index) if verbose else res.flagged()
+    names = res.columns if verbose else res.flagged()
     table = [f.message for f in latest.comparison.table_findings if f.status is not Status.OK]
     if names or table:
         lines.append("")
@@ -102,8 +95,8 @@ def periods_to_text(res: PeriodComparison, *, verbose: bool = False) -> str:
         span = f"{res.periods[0].label} .. {res.periods[-1].label}"
         lines.append(f"{'':<{width}}  {span}")
         for name in names:
-            cells = "".join(" " if s is None else _CELL[Status(s)] for s in _row(statuses, name))
-            lines.append(f"{name:<{width}}  {cells}  {_since(res, statuses, name)}")
+            cells = "".join(" " if s is None else _CELL[s] for s in res.column_statuses(name))
+            lines.append(f"{name:<{width}}  {cells}  {_since(res, name)}")
     if table:
         lines += [f"(table, latest period)  {m}" for m in table]
     return "\n".join(lines) + "\n"
@@ -134,14 +127,11 @@ def periods_to_markdown(res: PeriodComparison, *, title: str = "ds-radar report"
             "| Column | Latest | Flagged since | Periods flagged |",
             "| --- | --- | --- | ---: |",
         ]
-        statuses = res.statuses()
         for name in names:
             status = latest.comparison.column(name).status
             onset = res.onset(name)
             since = "-" if onset is None else onset.label
-            out.append(
-                f"| `{_md(name)}` | {status.value} | {since} | {_n_flagged(statuses, name)} |"
-            )
+            out.append(f"| `{_md(name)}` | {status.value} | {since} | {_n_flagged(res, name)} |")
     else:
         out.append("No column was flagged in any period.")
 

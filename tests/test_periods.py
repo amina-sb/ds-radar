@@ -46,6 +46,8 @@ def test_onset_is_the_day_the_shift_starts(drifting: tuple[pd.DataFrame, pd.Data
     assert res.onset("plan") is None
     assert res.flagged() == ["age"]
     assert res.status is Status.DRIFT and res.latest.label == "2026-11-12"
+    assert res.columns == ["age", "plan"]
+    assert res.column_statuses("age") == [Status.OK] * 7 + [Status.DRIFT] * 5
     statuses = res.statuses()
     assert list(statuses.index) == ["age", "plan"]
     assert set(statuses.loc["age", :"2026-11-07"]) == {"ok"}
@@ -89,6 +91,14 @@ def test_gaps_and_short_periods_are_listed_but_not_compared() -> None:
         "2026-11-06",
     ]
     assert res.statuses()["2026-11-03"].isna().all()
+    assert [s is None for s in res.column_statuses("age")] == [
+        False,
+        False,
+        True,
+        False,
+        True,
+        False,
+    ]
 
 
 def test_onset_passes_over_uncompared_periods_and_needs_the_latest_flagged() -> None:
@@ -107,6 +117,8 @@ def test_onset_passes_over_uncompared_periods_and_needs_the_latest_flagged() -> 
     assert res.flagged() == ["age"] and res.status is Status.DRIFT
     with pytest.raises(KeyError):
         res.onset("nope")
+    with pytest.raises(KeyError):
+        res.column_statuses("nope")
 
 
 def test_monthly_periods_and_time_zones() -> None:
