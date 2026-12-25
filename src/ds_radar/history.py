@@ -175,6 +175,8 @@ def read_report(path: str | Path) -> dict[str, Any]:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
         raise ValueError(f"{path} is not valid JSON: {e}") from None
+    if isinstance(data, dict) and data.get("mode") == "periods":
+        raise ValueError(f"{path} is a report by period, not of a single comparison")
     if not isinstance(data, dict) or "table_findings" not in data or "columns" not in data:
         raise ValueError(f"{path} is not a ds-radar JSON report")
     _check_version(data, str(path))

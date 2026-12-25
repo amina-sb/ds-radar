@@ -1,9 +1,14 @@
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from ds_radar.history import read_report
 from ds_radar.periods import PeriodComparison, compare_periods
 from ds_radar.render_periods import periods_to_markdown, periods_to_text
+from ds_radar.report import periods_to_dict, periods_to_json, to_dict
 
 
 @pytest.fixture(scope="module")
@@ -52,3 +57,34 @@ def test_markdown_tables_of_columns_and_periods(result: PeriodComparison) -> Non
     assert "| 2026-11-03 | 0 | not compared |  |" in md
     assert "| 2026-11-07 | 300 | drift | `age` |" in md
     assert "| 2026-11-01 | 297 | ok |  |" in md  # three rows lost their timestamp
+
+
+def test_json_lists_every_period_with_its_comparison(result: PeriodComparison) -> None:
+    data = json.loads(periods_to_json(result))
+    assert data["mode"] == "periods" and data["status"] == "drift"
+    assert data["latest"] == "2026-11-08" and data["missing_time"] == 3
+    age = next(c for c in data["columns"] if c["column"] == "age")
+    assert age["onset"] == "2026-11-06" and age["periods_flagged"] == 3
+    assert age["statuses"] == ["ok", "ok", None, "ok", None, "drift", "drift", "drift"]
+    third = data["periods"][2]
+    assert third == {
+        "label": "2026-11-03",
+        "start": "2026-11-03T00:00:00",
+        "end": "2026-11-04T00:00:00",
+        "n_rows": 0,
+        "status": None,
+        "comparison": None,
+    }
+    last = result.periods[-1].comparison
+    assert last is not None
+    assert data["periods"][-1]["comparison"] == json.loads(json.dumps(to_dict(last)))
+    assert periods_to_dict(result, max_values=0)["periods"][0]["comparison"] is not None
+
+
+def test_a_report_by_period_is_not_a_previous_report(
+    result: PeriodComparison, tmp_path: Path
+) -> None:
+    path = tmp_path / "periods.json"
+    path.write_text(periods_to_json(result), encoding="utf-8")
+    with pytest.raises(ValueError, match="report by period"):
+        read_report(path)
