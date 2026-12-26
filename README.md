@@ -295,6 +295,10 @@ cur = pd.concat(
 res = compare_periods(ref, cur, time_column="created_at", freq="D")
 print(periods_to_text(res))
 assert res.onset("price", Status.DRIFT).label == "2026-11-07"
+
+# each day against the day before: the jump is flagged once, then the new level is normal
+steps = compare_periods(ref, cur, time_column="created_at", freq="D", against="previous")
+assert [s.value for s in steps.column_statuses("price")] == ["ok"] * 6 + ["drift"] + ["ok"] * 3
 ```
 
 ```text
@@ -309,8 +313,11 @@ Every period between the first and last timestamp is listed, so a day without
 data shows up as a period with no rows; periods with fewer than `min_rows`
 rows (100 by default) are listed but not compared. Other keyword arguments go
 to `compare`. `res.statuses()` and `res.values("psi")` give column-by-period
-tables. On the command line this is `--by-period created_at --freq D`
-(below). Each period is graded at the same `alpha`, so the more periods, the
+tables. With `against="previous"` each period is compared with the previous
+compared one (the first with the reference), for data with a trend or a
+seasonal mix where only a sudden change should be flagged. On the command line
+this is `--by-period created_at --freq D`, with `--against previous` for the
+second mode (below). Each period is graded at the same `alpha`, so the more periods, the
 more likely one of them is flagged by chance; docs/design.md, section 12, has
 measured rates and when to lower `alpha`.
 
@@ -358,8 +365,9 @@ Each week of `backfill.csv` is compared with `train.csv`; `--fail-on` applies
 to the worst week and `--min-rows` sets the smallest week that is compared.
 The time column is parsed as timestamps in the current file and need not be in
 the reference. With `-o weekly.html` the report is a column-by-week grid in
-which each cell links to that week's findings. `--previous` does not combine
-with `--by-period`.
+which each cell links to that week's findings. `--against previous` compares
+each week with the week before instead. `--previous` does not combine with
+`--by-period`.
 
 Settings that belong to a pipeline go in a JSON file passed with `--config`:
 
