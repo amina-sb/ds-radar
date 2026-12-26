@@ -1,9 +1,9 @@
 import re
-from html.parser import HTMLParser
 
 import numpy as np
 import pandas as pd
 import pytest
+from html_check import assert_self_contained, check_tags
 from synthetic import EXPECTED, customers, drifted
 
 from ds_radar import Comparison, FindingChange, ReportDiff, Status, compare, diff_reports
@@ -166,48 +166,17 @@ def test_md_escape() -> None:
 
 # ---------------------------------------------------------------------- HTML
 
-_VOID = {"meta", "br", "hr", "img", "input", "link"}
-
-
-class _TagChecker(HTMLParser):
-    """Fails on a closing tag that does not match the innermost open element."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.stack: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag not in _VOID:
-            self.stack.append(tag)
-
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        pass  # SVG shapes such as <path .../>
-
-    def handle_endtag(self, tag: str) -> None:
-        assert self.stack and self.stack[-1] == tag, f"unexpected </{tag}>, open: {self.stack}"
-        self.stack.pop()
-
-
-def _check_tags(page: str) -> None:
-    checker = _TagChecker()
-    checker.feed(page)
-    checker.close()
-    assert checker.stack == []
-
 
 def test_html_is_self_contained_and_well_nested(drifted_comparison: Comparison) -> None:
     page = to_html(drifted_comparison, title="Nightly customers")
-    assert page.startswith("<!doctype html>")
     assert "<title>Nightly customers</title>" in page
-    assert "<script" not in page
-    assert not re.search(r"(src|href)=\"(https?:)?//", page)
-    _check_tags(page)
+    assert_self_contained(page)
 
 
 def test_html_diff_section(next_batch: tuple[Comparison, ReportDiff]) -> None:
     current, diff = next_batch
     page = to_html(current, diff=diff)
-    _check_tags(page)
+    check_tags(page)
     start, end = page.index("<h2>Since the previous report</h2>"), page.index("<h2>Table</h2>")
     section = page[start:end]
     assert "3 new, 2 worse, 7 unchanged, 2 resolved" in section
@@ -229,7 +198,7 @@ def test_html_diff_marks_absent_findings(clean_comparison: Comparison) -> None:
         [FindingChange("gone", "psi", Status.DRIFT, None, "PSI <0.5>")],
     )
     page = to_html(clean_comparison, diff=diff)
-    _check_tags(page)
+    check_tags(page)
     assert (
         "<tr><td>resolved</td><td><code>gone</code></td><td>psi</td>"
         '<td><span class="pill drift">drift</span></td><td><span class="meta">absent</span></td>'
@@ -266,7 +235,7 @@ def test_clean_html_has_every_section_closed(clean_comparison: Comparison) -> No
     page = to_html(clean_comparison)
     assert " open>" not in page
     assert '<span class="pill ok big">ok</span>' in page
-    _check_tags(page)
+    check_tags(page)
 
 
 def test_html_escapes_names_values_and_title() -> None:
@@ -277,7 +246,7 @@ def test_html_escapes_names_values_and_title() -> None:
     assert "<title>a &lt; b</title>" in page
     assert name not in page and "&lt;b class=&quot;x&quot;&gt;&amp;&lt;/b&gt;" in page
     assert "<script" not in page and "&#x27;&lt;script&gt;&#x27;" in page
-    _check_tags(page)
+    check_tags(page)
 
 
 def test_html_draws_only_the_largest_categories() -> None:
@@ -342,7 +311,7 @@ def test_markdown_lists_the_multivariate_importances(broken_correlation: Compari
 
 def test_html_importance_table_links_to_columns(broken_correlation: Comparison) -> None:
     page = to_html(broken_correlation)
-    _check_tags(page)
+    check_tags(page)
     assert '<details class="bins" open><summary>Multivariate check' in page
     section = page.split("Multivariate check")[1].split("</details>")[0]
     linked = re.findall(r'<a href="#(col-\d+)"><code>(\w+)</code></a>', section)
