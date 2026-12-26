@@ -966,7 +966,7 @@ in question (`compare` on that slice) is the place for them.
 - Every period is compared with the same reference. Data with a seasonal
   pattern (weekend traffic, month-end batches) is flagged on the periods that
   differ from the reference's mix; comparing each period with the previous one
-  is listed under Ideas in the roadmap.
+  is next on the roadmap.
 - The periods are graded independently. A small change that persists across
   many periods is not pooled into stronger evidence; comparing the whole
   window with `compare` does that.
