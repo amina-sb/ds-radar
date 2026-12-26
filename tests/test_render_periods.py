@@ -1,5 +1,6 @@
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -15,7 +16,7 @@ from ds_radar.report import periods_to_dict, periods_to_json, to_dict
 
 
 @pytest.fixture(scope="module")
-def result() -> PeriodComparison:
+def tables() -> tuple[pd.DataFrame, pd.DataFrame]:
     rng = np.random.default_rng(0)
     reference = pd.DataFrame(
         {"age": rng.normal(40, 10, 4_000), "plan": rng.choice(["free", "pro"], 4_000)}
@@ -37,7 +38,17 @@ def result() -> PeriodComparison:
         )
     current = pd.concat(parts, ignore_index=True)
     current.loc[:2, "created_at"] = pd.NaT
-    return compare_periods(reference, current, time_column="created_at")
+    return reference, current
+
+
+@pytest.fixture(scope="module")
+def result(tables: tuple[pd.DataFrame, pd.DataFrame]) -> PeriodComparison:
+    return compare_periods(*tables, time_column="created_at")
+
+
+@pytest.fixture(scope="module")
+def previous(tables: tuple[pd.DataFrame, pd.DataFrame]) -> PeriodComparison:
+    return compare_periods(*tables, time_column="created_at", against="previous")
 
 
 def test_text_grid_marks_each_period(result: PeriodComparison) -> None:
@@ -76,12 +87,50 @@ def test_json_lists_every_period_with_its_comparison(result: PeriodComparison) -
         "end": "2026-11-04T00:00:00",
         "n_rows": 0,
         "status": None,
+        "baseline": None,
         "comparison": None,
     }
+    assert data["against"] == "reference" and data["n_reference"] == 4_000
     last = result.periods[-1].comparison
     assert last is not None
     assert data["periods"][-1]["comparison"] == json.loads(json.dumps(to_dict(last)))
     assert periods_to_dict(result, max_values=0)["periods"][0]["comparison"] is not None
+
+
+def test_reports_say_what_each_period_was_compared_with(previous: PeriodComparison) -> None:
+    text = periods_to_text(previous)
+    lines = text.splitlines()
+    assert lines[0] == "status: DRIFT (worst period); latest period 2026-11-08: OK"
+    assert lines[1].startswith("rows: 4000 reference, 1837 current in 8 periods")
+    assert "each with the previous compared period (the first with the reference)" in lines[1]
+    assert lines[5] == "age  .. . D..  ok in the latest period, flagged in 1 period"
+    assert "Against" not in periods_to_markdown(replace(previous, against="reference"))
+
+    md = periods_to_markdown(previous)
+    assert "| Period | Rows | Against | Status | Flagged columns |" in md
+    assert "| 2026-11-01 | 297 | reference | ok |  |" in md
+    assert "| 2026-11-03 | 0 | - | not compared |  |" in md
+    assert "| 2026-11-04 | 300 | 2026-11-02 | ok |  |" in md
+    assert "| 2026-11-06 | 300 | 2026-11-04 | drift | `age` |" in md
+    assert "| `age` | ok | - | 1 |" in md
+
+    page = periods_to_html(previous)
+    assert_self_contained(page)
+    assert "300 rows, against 2026-11-04</span>" in page
+    assert "297 rows, against reference</span>" in page
+
+    data = periods_to_dict(previous)
+    assert data["against"] == "previous" and data["n_reference"] == 4_000
+    assert [p["baseline"] for p in data["periods"]] == [
+        None,
+        "2026-11-01",
+        None,
+        "2026-11-02",
+        None,
+        "2026-11-04",
+        "2026-11-06",
+        "2026-11-07",
+    ]
 
 
 def test_a_report_by_period_is_not_a_previous_report(
