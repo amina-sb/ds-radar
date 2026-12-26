@@ -71,8 +71,8 @@ detection and the multivariate check.
 - [x] Compare a current table period by period against the reference
       (`compare_periods`): onset of each problem, gaps and short periods
       listed, text / Markdown / JSON reports, `--by-period` on the command line
-- [ ] HTML report by period: a column-by-period status grid linked to each
-      period's details
+- [x] HTML report by period: a column-by-period status grid linked to each
+      period's flagged findings (`periods_to_html`, `-o report.html`)
 - [ ] Release 0.4.0 (comparison by period)
 
 ## Ideas

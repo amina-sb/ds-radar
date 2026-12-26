@@ -18,10 +18,12 @@ All notable changes to this project are documented here. The format follows
   `flagged()`.
 - Reports by period: `render_periods.periods_to_text` (one character per
   period for each flagged column), `periods_to_markdown` (column and period
-  tables) and `report.periods_to_json` (`"mode": "periods"`, every period's
-  full comparison in the single-report layout).
-- `--by-period COL`, `--freq` and `--min-rows` on the command line; the time
-  column is parsed as timestamps in the current file only.
+  tables), `periods_to_html` (a column-by-period status grid whose cells link
+  to each period's findings) and `report.periods_to_json` (`"mode":
+  "periods"`, every period's full comparison in the single-report layout).
+- `--by-period COL`, `--freq` and `--min-rows` on the command line, with any
+  of the four report formats; the time column is parsed as timestamps in the
+  current file only.
 - `benchmarks/period_false_alarms.py`: how often an unchanged table gets a
   flagged period, by number and size of periods.
 
