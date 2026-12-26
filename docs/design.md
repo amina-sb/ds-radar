@@ -846,7 +846,8 @@ October's lowest as drift, and would grade 5% the same way.
 that spans several days or months (a backfill, a month of appended batches)
 raises a second question: since when? `compare_periods` slices the current
 table by a timestamp column into calendar periods and runs `compare` on each
-slice against the whole reference.
+slice against the whole reference, or, with `against="previous"`, against
+the period before it.
 
 ### Slicing
 
@@ -934,6 +935,63 @@ or use a longer period. `onset` is less exposed than the worst status: only a
 chance flag in the latest period produces one, and it is then dated to that
 period (or a few before, if they were flagged by chance too).
 
+### Against the previous period
+
+`compare_periods(..., against="previous")` compares each compared period
+with the last compared period before it, and the first one with the
+reference. The question changes from "how far is this period from the
+reference?" to "did this period break from the one before it?". A trend
+(prices rising a little every week, a user base slowly ageing) moves later
+periods away from any fixed reference until every one of them is flagged,
+although nothing happened suddenly. Compared period to period, a drift of a
+tenth of a standard deviation a day over twelve days of 400 rows is not
+flagged, while the fixed reference flags the later days as `drift`
+(`tests/test_periods.py`); a jump is flagged in the period where it happens,
+and the periods after it are `ok` once the data settles at the new level.
+
+The baseline is the previous *compared* period. A gap or a period below
+`min_rows` is passed over, so a short period never becomes the baseline of
+the next one, and every comparison has at least `min_rows` rows on both
+sides. The first period is compared with the reference rather than left out:
+it then reads like the fixed-reference report for that period, and a table
+whose very first batch is already broken is still flagged.
+
+Two consequences follow from the definition and are documented rather than
+worked around. The baseline is whatever the previous period was, including a
+broken one: after a step, the first period back at the old level is flagged
+again, because it differs from the step. And `onset` keeps its definition
+(the run of flagged periods ending at the latest one), which here dates a run
+of consecutive changes, not a state: a column that jumped once and stayed
+there has no onset once the following period is `ok`. Its flagged period is
+in the grid and in `flagged()`.
+
+Each comparison now has two small samples instead of one small sample and a
+large reference, so noise reaches the effect thresholds more often. The
+expected PSI of an unchanged column with ten bins is
+`9 * (1/200 + 1/200) = 0.09` for two periods of 200 rows, against `0.047`
+with a 5,000-row reference, close to the warn level of 0.1. The tests still
+hold their level, but they decide more often, and a period that is unusual by
+chance is also the baseline of the next comparison. The benchmark of the
+previous subsection, run with `against="previous"`:
+
+| Periods | Rows per period | `alpha` | Runs with a flagged period | Periods flagged |
+| ---: | ---: | --- | ---: | ---: |
+| 1 | 200 | 0.01 | 6.0% | 6.0% |
+| 7 | 200 | 0.01 | 40.5% | 7.4% |
+| 7 | 200 | 0.01 / 7 | 8.5% | 1.4% |
+| 30 | 200 | 0.01 | 94.5% | 8.8% |
+| 30 | 200 | 0.01 / 30 | 5.0% | 0.2% |
+| 1, 7, 30 | 2,000 | 0.01 | 0.0% | 0.0% |
+
+With one period both modes are the same comparison. With small periods, the
+share of flagged periods is about 1.6 times that against the reference (7.4%
+against 4.7% at seven periods, 8.8% against 5.5% at thirty), and dividing
+`alpha` by the number of periods brings the chance of a flagged run to 5-9%
+instead of 4-5%. At 2,000 rows per period noise stays below the thresholds in
+both modes. The advice of the previous subsection applies with more force:
+when the worst period gates a pipeline, use periods of a few thousand rows or
+lower `--alpha`.
+
 ### Reports by period
 
 The text report draws one character per period (`.` ok, `w` warn, `D` drift,
@@ -963,10 +1021,15 @@ in question (`compare` on that slice) is the place for them.
 
 ### Limitations
 
-- Every period is compared with the same reference. Data with a seasonal
-  pattern (weekend traffic, month-end batches) is flagged on the periods that
-  differ from the reference's mix; comparing each period with the previous one
-  is next on the roadmap.
+- Against the reference, data with a seasonal pattern (weekend traffic,
+  month-end batches) is flagged on the periods that differ from the
+  reference's mix. Against the previous period, a weekly pattern sliced by
+  day is still flagged where the days differ (Friday against Saturday); slice
+  by week, or compare each day with the same day a week earlier, which is not
+  implemented.
+- Against the previous period, a slow change is not flagged, however far it
+  goes in total; run the comparison against the reference as well to see
+  that.
 - The periods are graded independently. A small change that persists across
   many periods is not pooled into stronger evidence; comparing the whole
   window with `compare` does that.
