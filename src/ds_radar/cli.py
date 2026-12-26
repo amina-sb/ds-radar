@@ -35,7 +35,7 @@ from ds_radar.history import ReportDiff, diff_reports, read_report
 from ds_radar.periods import PeriodComparison, compare_periods
 from ds_radar.readers import align_inferred_dtypes, is_text_format, read_snapshot
 from ds_radar.render import to_html, to_markdown, to_text
-from ds_radar.render_periods import periods_to_markdown, periods_to_text
+from ds_radar.render_periods import periods_to_html, periods_to_markdown, periods_to_text
 from ds_radar.report import periods_to_json, to_dict, to_json
 
 __all__ = ["main"]
@@ -265,6 +265,8 @@ def _render(
             return periods_to_json(res) + "\n"
         if fmt == "markdown":
             return periods_to_markdown(res, title=args.title)
+        if fmt == "html":
+            return periods_to_html(res, title=args.title)
         return periods_to_text(res, verbose=args.verbose)
     if fmt == "json":
         # the comparison alone, so this report can be the next run's --previous
@@ -287,8 +289,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     if fmt is None:
         suffix = Path(args.output).suffix.lower() if args.output else ""
         fmt = _SUFFIX_FORMAT.get(suffix, "text")
-    if args.by_period is not None and fmt == "html":
-        parser.error("--by-period has no HTML report yet; use text, markdown or json")
     try:
         # read before comparing: fail fast on a bad file, and allow --previous
         # and --output to be the same file

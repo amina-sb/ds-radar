@@ -435,15 +435,24 @@ def test_by_period_json_and_markdown(
     assert out.startswith("# By month\n") and "| `age` | drift | 2026-12 | 1 |" in out
 
 
-def test_by_period_rejects_previous_and_html(
+def test_by_period_rejects_previous(
     months: dict[str, Path], capsys: Capture, tmp_path: Path
 ) -> None:
     base = [str(months["ref"]), str(months["cur"]), "--by-period", "signup_at"]
-    for extra in (["--previous", str(tmp_path / "p.json")], ["-o", str(tmp_path / "r.html")]):
-        with pytest.raises(SystemExit) as e:
-            main([*base, *extra])
-        assert e.value.code == 2
+    with pytest.raises(SystemExit) as e:
+        main([*base, "--previous", str(tmp_path / "p.json")])
+    assert e.value.code == 2
     assert "--previous cannot be combined with --by-period" in capsys.readouterr().err
+
+
+def test_by_period_html(months: dict[str, Path], capsys: Capture, tmp_path: Path) -> None:
+    out = tmp_path / "r.html"
+    args = [months["ref"], months["cur"], "--by-period", "signup_at", "--freq", "M", "-o", out]
+    code, _, _ = _run([*args, "--title", "By month"], capsys)
+    assert code == 1
+    page = out.read_text(encoding="utf-8")
+    assert "<title>By month</title>" in page
+    assert '<td class="cell drift"><a href="#period-1"' in page
 
 
 def test_by_period_input_errors(months: dict[str, Path], capsys: Capture) -> None:
