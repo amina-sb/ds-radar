@@ -7,7 +7,7 @@ Status legend: `[x]` done, `[ ]` planned.
 
 **Released:** 0.1.0 completes the MVP (stages 1-4); 0.2.0 adds the range check
 and the comparison with the previous run's report; 0.3.0 adds integer key
-detection and the multivariate check.
+detection and the multivariate check; 0.4.0 adds the comparison by period.
 
 ## Stage 1 - Drift metrics (done)
 
@@ -73,7 +73,7 @@ detection and the multivariate check.
       listed, text / Markdown / JSON reports, `--by-period` on the command line
 - [x] HTML report by period: a column-by-period status grid linked to each
       period's flagged findings (`periods_to_html`, `-o report.html`)
-- [ ] Release 0.4.0 (comparison by period)
+- [x] Release 0.4.0 (comparison by period)
 
 ## Ideas
 

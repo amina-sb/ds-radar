@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
+Comparison of a current table period by period.
+
 ### Added
 
 - `ds_radar.compare_periods`: slice the current table by a timestamp column
@@ -142,7 +146,8 @@ First release: the MVP (stages 1-4 of the roadmap).
 
 - Parse errors in a snapshot file now name the file.
 
-[Unreleased]: https://github.com/amina-sb/ds-radar/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/amina-sb/ds-radar/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/amina-sb/ds-radar/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/amina-sb/ds-radar/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/amina-sb/ds-radar/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/amina-sb/ds-radar/releases/tag/v0.1.0

@@ -13,7 +13,7 @@ from ds_radar.metrics import (
 from ds_radar.multivariate import DomainClassifierResult, domain_classifier_test
 from ds_radar.periods import Period, PeriodComparison, compare_periods
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "BinnedCounts",
