@@ -934,6 +934,33 @@ or use a longer period. `onset` is less exposed than the worst status: only a
 chance flag in the latest period produces one, and it is then dated to that
 period (or a few before, if they were flagged by chance too).
 
+### Reports by period
+
+The text report draws one character per period (`.` ok, `w` warn, `D` drift,
+a space for a period not compared), one row per flagged column, so a month of
+daily periods fits a terminal line and an onset reads as where the row turns.
+The HTML report (`periods_to_html`) draws the same grid as a table of small
+cells carrying the same letters; the letter, not the colour, says the status,
+and `ok` cells are neutral grey so the eye goes to the flagged ones. The
+period labels are set vertically so 30 daily columns fit the page width, and
+the column names stay in a sticky first column when a longer grid scrolls.
+
+Only flagged columns get a row; the ones that were `ok` in every period are
+listed by name under the column table. A grid of thirty unchanged columns
+would push the flagged ones down without saying more than that list. Table
+findings (schema, duplicates, multivariate) get their own `(table)` row, but
+only when one of them was flagged in some period: on clean data it would be a
+row of grey cells.
+
+Each cell links to its period's section, which lists that period's flagged
+findings, one line per column. Without scripts, a cell cannot open a
+collapsed `<details>` element, so the sections are plain and short: an `ok`
+period is a single heading line, and the section the link lands on is
+highlighted with `:target`. The bins, charts and every finding of every
+period are in the JSON report; drawing them for each of 30 periods would make
+a page of hundreds of charts, and the single-period HTML report of the period
+in question (`compare` on that slice) is the place for them.
+
 ### Limitations
 
 - Every period is compared with the same reference. Data with a seasonal

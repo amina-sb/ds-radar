@@ -357,8 +357,9 @@ ds-radar train.csv backfill.csv --by-period created_at --freq W -o weekly.md
 Each week of `backfill.csv` is compared with `train.csv`; `--fail-on` applies
 to the worst week and `--min-rows` sets the smallest week that is compared.
 The time column is parsed as timestamps in the current file and need not be in
-the reference. Reports by period are text, Markdown or JSON; `--previous` does
-not combine with `--by-period`.
+the reference. With `-o weekly.html` the report is a column-by-week grid in
+which each cell links to that week's findings. `--previous` does not combine
+with `--by-period`.
 
 Settings that belong to a pipeline go in a JSON file passed with `--config`:
 
@@ -380,8 +381,8 @@ Command-line `--ignore`, `--dates`, `--categorical` and `--numeric` add to the
 file; `--keys` and `--alpha` replace it. From Python, the same reports come
 from `ds_radar.render.to_text` / `to_markdown` / `to_html` and
 `ds_radar.report.to_json`; for a comparison by period, from
-`ds_radar.render_periods.periods_to_text` / `periods_to_markdown` and
-`ds_radar.report.periods_to_json`.
+`ds_radar.render_periods.periods_to_text` / `periods_to_markdown` /
+`periods_to_html` and `ds_radar.report.periods_to_json`.
 
 ## License
 
