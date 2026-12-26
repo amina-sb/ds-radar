@@ -157,6 +157,61 @@ def test_other_arguments_go_to_compare() -> None:
     assert [c.column for c in comparison.columns] == ["age"]
 
 
+def test_against_previous_flags_a_step_only_where_it_happens(
+    drifting: tuple[pd.DataFrame, pd.DataFrame],
+) -> None:
+    reference, current = drifting
+    res = compare_periods(reference, current, time_column="created_at", against="previous")
+    assert res.against == "previous"
+    assert res.column_statuses("age") == [Status.OK] * 7 + [Status.DRIFT] + [Status.OK] * 4
+    assert res.flagged() == ["age"]
+    # settled at the new level: nothing is wrong now, so there is no onset
+    assert res.onset("age") is None and res.latest.status is Status.OK
+    labels = [p.label for p in res.periods]
+    assert [p.baseline for p in res.periods] == [None, *labels[:-1]]
+    assert res.n_reference == len(reference)
+
+    day8 = current[current["created_at"].dt.normalize() == "2026-11-08"]
+    day7 = current[current["created_at"].dt.normalize() == "2026-11-07"]
+    alone = compare(day7, day8, ignore=["created_at"])
+    assert res.periods[7].comparison is not None
+    assert res.periods[7].comparison.column("age").findings == alone.column("age").findings
+
+
+def test_against_previous_does_not_flag_a_slow_trend() -> None:
+    rng = np.random.default_rng(8)
+    reference = _rows(rng, 5_000)
+    parts = []
+    for i, day in enumerate(pd.date_range("2026-11-01", periods=12, freq="D")):
+        part = _rows(rng, 400, shift=1.0 * i)  # a tenth of a standard deviation a day
+        part["created_at"] = day + pd.Timedelta(hours=12)
+        parts.append(part)
+    current = pd.concat(parts, ignore_index=True)
+
+    fixed = compare_periods(reference, current, time_column="created_at")
+    assert fixed.latest.status is Status.DRIFT and "age" in fixed.flagged()
+    previous = compare_periods(reference, current, time_column="created_at", against="previous")
+    assert previous.flagged() == [] and previous.status is Status.OK
+
+
+def test_against_previous_passes_over_gaps_and_short_periods() -> None:
+    rng = np.random.default_rng(9)
+    reference = _rows(rng, 3_000)
+    current = _daily(rng, pd.date_range("2026-11-01", periods=5, freq="D"), 300)
+    current = current[current["created_at"].dt.day != 2]
+    short = current["created_at"].dt.day == 4
+    current = current[~short | (rng.random(len(current)) < 0.1)]
+    res = compare_periods(reference, current, time_column="created_at", against="previous")
+    assert [(p.label, p.baseline) for p in res.periods] == [
+        ("2026-11-01", None),
+        ("2026-11-02", None),
+        ("2026-11-03", "2026-11-01"),
+        ("2026-11-04", None),
+        ("2026-11-05", "2026-11-03"),
+    ]
+    assert res.periods[3].comparison is None
+
+
 def test_input_errors() -> None:
     rng = np.random.default_rng(6)
     reference = _rows(rng, 500)
@@ -173,6 +228,8 @@ def test_input_errors() -> None:
         compare_periods(reference, current, time_column="created_at", min_rows=1_000)
     with pytest.raises(ValueError, match="min_rows"):
         compare_periods(reference, current, time_column="created_at", min_rows=0)
+    with pytest.raises(ValueError, match="against"):
+        compare_periods(reference, current, time_column="created_at", against="first")  # type: ignore[arg-type]
     none = current.assign(created_at=pd.NaT)
     with pytest.raises(ValueError, match="no timestamps"):
         compare_periods(reference, none, time_column="created_at")
