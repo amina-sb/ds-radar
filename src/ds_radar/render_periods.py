@@ -1,16 +1,17 @@
-"""Text and Markdown renderings of a :class:`~ds_radar.periods.PeriodComparison`.
+"""Text, Markdown and HTML renderings of a :class:`~ds_radar.periods.PeriodComparison`.
 
-Both start with the worst status over the periods and the status of the
+All start with the worst status over the periods and the status of the
 latest one, then show for each column when it was flagged: the text report as
 one character per period, the Markdown report as a column table and a period
-table.
+table, the HTML report as a column-by-period grid linked to each period's
+findings.
 """
 
 from __future__ import annotations
 
-from ds_radar.compare import Status
+from ds_radar.compare import Comparison, Status
 from ds_radar.periods import Period, PeriodComparison
-from ds_radar.render import _md
+from ds_radar.render import _CSS, _e, _md, _notes, _pill
 
 # one character per period in the text grid; a space for a period not compared
 _CELL = {Status.OK: ".", Status.WARN: "w", Status.DRIFT: "D"}
@@ -152,4 +153,156 @@ def periods_to_markdown(res: PeriodComparison, *, title: str = "ds-radar report"
         )
         cell = "; ".join(x for x in (flagged, table) if x)
         out.append(f"| {_md(p.label)} | {p.n_rows} | {p.comparison.status.value} | {cell} |")
+    return "\n".join(out) + "\n"
+
+
+# ---------------------------------------------------------------------- HTML
+
+# Grid cells carry the same letters as the text report, so a status is never
+# told by colour alone; ok cells stay neutral so the flagged ones stand out.
+_GRID_CSS = """
+.scroll.grid { margin: 8px 0; }
+table.grid { width: auto; border-collapse: separate; border-spacing: 2px; }
+table.grid th, table.grid td { border: 0; padding: 0; }
+table.grid th.name, table.grid td.name {
+  position: sticky; left: 0; background: var(--surface); padding: 0 8px 0 0;
+  text-align: left; white-space: nowrap;
+}
+table.grid th.period {
+  writing-mode: vertical-rl; transform: rotate(180deg); font-weight: 400;
+  padding: 4px 0; white-space: nowrap;
+}
+table.grid td.cell a, table.grid td.cell span {
+  display: block; width: 20px; height: 20px; line-height: 20px; border-radius: 3px;
+  text-align: center; font-size: 11px; font-weight: 600; text-decoration: none;
+}
+td.cell.ok a { background: var(--surface-2); color: var(--text-2); }
+td.cell.warn a { background: var(--warn); color: #191919; }
+td.cell.drift a { background: var(--drift); color: #ffffff; }
+td.cell.none span { border: 1px dashed var(--border); }
+section.period { border-top: 1px solid var(--border); padding: 4px 0; }
+section.period h3 { font-size: 14px; margin: 4px 0; }
+section.period:target { background: var(--surface-2); }
+"""
+
+
+def _table_status(comparison: Comparison) -> Status:
+    """Worst status of the table findings (schema, duplicates, multivariate)."""
+    return max(
+        (f.status for f in comparison.table_findings), default=Status.OK, key=lambda s: s.rank
+    )
+
+
+def _cell(status: Status | None, period: Period, anchor: str, what: str) -> str:
+    if status is None:
+        tip = f"{period.label}: not compared ({_plural(period.n_rows, 'row')})"
+        return f'<td class="cell none"><span title="{_e(tip)}"></span></td>'
+    tip = f"{what}, {period.label}: {status.value}"
+    return (
+        f'<td class="cell {status.value}"><a href="#{anchor}" title="{_e(tip)}">'
+        f"{_CELL[status]}</a></td>"
+    )
+
+
+def _html_grid(res: PeriodComparison, names: list[str], anchors: list[str]) -> str:
+    """Rows of flagged columns (and the table, when it was flagged) by period."""
+    head = "".join(f'<th class="period">{_e(p.label)}</th>' for p in res.periods)
+    rows = [f'<tr><th class="name">Column</th>{head}</tr>']
+    table = [None if p.comparison is None else _table_status(p.comparison) for p in res.periods]
+    if any(s is not None and s is not Status.OK for s in table):
+        cells = "".join(
+            _cell(s, p, a, "table") for s, p, a in zip(table, res.periods, anchors, strict=True)
+        )
+        rows.append(f'<tr><td class="name meta">(table)</td>{cells}</tr>')
+    for name in names:
+        statuses = res.column_statuses(name)
+        cells = "".join(
+            _cell(s, p, a, name) for s, p, a in zip(statuses, res.periods, anchors, strict=True)
+        )
+        rows.append(f'<tr><td class="name"><code>{_e(name)}</code></td>{cells}</tr>')
+    return '<div class="scroll grid"><table class="grid">' + "".join(rows) + "</table></div>"
+
+
+def _html_period(p: Period, anchor: str) -> str:
+    rows = _plural(p.n_rows, "row")
+    if p.comparison is None:
+        return (
+            f'<section class="period" id="{anchor}"><h3>{_e(p.label)} '
+            f'<span class="meta">not compared, {rows}</span></h3></section>'
+        )
+    c = p.comparison
+    items = [f"<li>{_pill(f.status)} {_e(f.message)}</li>" for f in c.table_findings]
+    items = [i for i, f in zip(items, c.table_findings, strict=True) if f.status is not Status.OK]
+    for name in c.flagged():
+        report = c.column(name)
+        items.append(
+            f"<li>{_pill(report.status)} <code>{_e(name)}</code>: {_e(_notes(report))}</li>"
+        )
+    body = f'<ul class="findings">{"".join(items)}</ul>' if items else ""
+    return (
+        f'<section class="period" id="{anchor}"><h3>{_pill(c.status)} {_e(p.label)} '
+        f'<span class="meta">{rows}</span></h3>{body}</section>'
+    )
+
+
+def periods_to_html(res: PeriodComparison, *, title: str = "ds-radar report") -> str:
+    """A self-contained HTML page (no scripts, no external resources).
+
+    A table of the flagged columns with their latest status and onset, then a
+    grid with one row per flagged column (and one for the table findings when
+    any was flagged) and one cell per period, marked like the text report.
+    Each cell links to the period's section, which lists its flagged findings;
+    the full comparison of every period is in the JSON report.
+    """
+    from ds_radar import __version__
+
+    latest = res.latest
+    assert latest.comparison is not None
+    anchors = [f"period-{j}" for j in range(len(res.periods))]
+    out = [
+        "<!doctype html>",
+        '<html lang="en"><head><meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        f"<title>{_e(title)}</title><style>{_CSS}{_GRID_CSS}</style></head><body><main>",
+        f"<h1>{_e(title)}</h1>",
+        f"<p>{_pill(res.status, big=True)} worst period; latest period "
+        f"{_e(latest.label)} {_pill(latest.comparison.status)}</p>",
+        f'<p class="meta">{_e(_sentence(_rows_line(res)))}. ds-radar {_e(__version__)}.</p>',
+    ]
+    skipped = _skipped_line(res)
+    if skipped:
+        out.append(f'<p class="meta">{_e(_sentence(skipped))}.</p>')
+
+    names = res.flagged()
+    out.append("<h2>Columns</h2>")
+    if names:
+        out.append(
+            '<div class="scroll"><table><tr><th>Column</th><th>Latest</th>'
+            '<th>Flagged since</th><th class="num">Periods flagged</th></tr>'
+        )
+        for name in names:
+            onset = res.onset(name)
+            out.append(
+                f"<tr><td><code>{_e(name)}</code></td>"
+                f"<td>{_pill(latest.comparison.column(name).status)}</td>"
+                f"<td>{'-' if onset is None else _e(onset.label)}</td>"
+                f'<td class="num">{_n_flagged(res, name)}</td></tr>'
+            )
+        out.append("</table></div>")
+    else:
+        out.append("<p>No column was flagged in any period.</p>")
+    clean = [c for c in res.columns if c not in set(names)]
+    if clean:
+        listed = ", ".join(f"<code>{_e(c)}</code>" for c in clean)
+        out.append(f'<p class="meta">Ok in every period: {listed}.</p>')
+
+    out += [
+        "<h2>By period</h2>",
+        '<p class="legend">. ok, w warn, D drift; an empty cell is a period that was not '
+        "compared. Each cell links to its period.</p>",
+        _html_grid(res, names, anchors),
+        "<h2>Periods</h2>",
+    ]
+    out += [_html_period(p, a) for p, a in zip(res.periods, anchors, strict=True)]
+    out.append("</main></body></html>")
     return "\n".join(out) + "\n"
