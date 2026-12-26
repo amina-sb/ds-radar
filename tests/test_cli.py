@@ -445,6 +445,24 @@ def test_by_period_rejects_previous(
     assert "--previous cannot be combined with --by-period" in capsys.readouterr().err
 
 
+def test_by_period_against_the_previous_period(
+    months: dict[str, Path], capsys: Capture, tmp_path: Path
+) -> None:
+    args = [months["ref"], months["cur"], "--by-period", "signup_at", "--freq", "M"]
+    code, out, _ = _run([*args, "--against", "previous", "-f", "json"], capsys)
+    assert code == 1
+    data = json.loads(out)
+    assert data["against"] == "previous"
+    assert [p["baseline"] for p in data["periods"]] == [None, "2026-11"]
+    age = next(c for c in data["columns"] if c["column"] == "age")
+    assert age["statuses"] == ["ok", "drift"]
+
+    with pytest.raises(SystemExit) as e:
+        main([str(months["ref"]), str(months["cur"]), "--against", "previous"])
+    assert e.value.code == 2
+    assert "--against needs --by-period" in capsys.readouterr().err
+
+
 def test_by_period_html(months: dict[str, Path], capsys: Capture, tmp_path: Path) -> None:
     out = tmp_path / "r.html"
     args = [months["ref"], months["cur"], "--by-period", "signup_at", "--freq", "M", "-o", out]

@@ -6,6 +6,10 @@ backfill, a month of appended batches), :func:`compare_periods` slices it by a
 timestamp column and compares every slice with the same reference, which
 shows when a problem started and whether it is still there.
 
+With ``against="previous"`` each period is compared with the one before it
+instead, for data with a trend or a seasonal mix where only a sudden change
+matters.
+
 Every period between the first and the last timestamp is listed, so a gap in
 the data shows up as a period with no rows. Periods with fewer than
 ``min_rows`` rows are listed but not compared: a slice of a few rows can make
@@ -16,7 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -27,6 +31,8 @@ from ds_radar.compare import Comparison, Status, compare
 # (a 1970 default, a two-digit year) gives tens of thousands, nearly all empty.
 MAX_PERIODS = 1_000
 
+Against = Literal["reference", "previous"]
+
 
 @dataclass(frozen=True)
 class Period:
@@ -34,12 +40,15 @@ class Period:
 
     ``comparison`` is ``None`` when the period had fewer than the minimum
     number of rows (zero for a gap in the data) and was not compared.
+    ``baseline`` is the label of the period it was compared with, ``None``
+    when it was compared with the reference or not at all.
     """
 
     label: str
     period: pd.Period
     n_rows: int
     comparison: Comparison | None
+    baseline: str | None = None
 
     @property
     def start(self) -> pd.Timestamp:
@@ -60,7 +69,8 @@ class PeriodComparison:
     """Result of :func:`compare_periods`.
 
     ``missing_time`` counts rows of the current table without a timestamp,
-    which belong to no period and are not compared.
+    which belong to no period and are not compared. ``against`` is
+    ``"reference"`` or ``"previous"``, as passed to :func:`compare_periods`.
     """
 
     time_column: str
@@ -68,10 +78,18 @@ class PeriodComparison:
     min_rows: int
     periods: list[Period]
     missing_time: int = 0
+    against: Against = "reference"
 
     @property
     def compared(self) -> list[Period]:
         return [p for p in self.periods if p.comparison is not None]
+
+    @property
+    def n_reference(self) -> int:
+        """Rows of the reference table (the first compared period is always compared with it)."""
+        first = self.compared[0].comparison
+        assert first is not None
+        return first.duplicates.n_reference
 
     @property
     def latest(self) -> Period:
@@ -191,6 +209,7 @@ def compare_periods(
     time_column: str,
     freq: str = "D",
     min_rows: int = 100,
+    against: Against = "reference",
     ignore: Iterable[str] = (),
     keys: Sequence[str] | None = None,
     **kwargs: Any,
@@ -205,12 +224,21 @@ def compare_periods(
     every other keyword argument unchanged. The time column is added to
     ``ignore``: it differs between periods by construction.
 
+    With ``against="previous"`` each compared period is compared with the
+    last compared period before it, and the first one with ``reference``.
+    Gaps and periods shorter than ``min_rows`` are passed over, so the
+    baseline is always a period that was itself compared. A change then
+    shows in the period where it happens; once the data settles at the new
+    level, the following periods are ``ok`` again.
+
     Raises ``ValueError`` when the time column is missing, does not hold
     timestamps or is one of ``keys``, when the periods would number more than
     :data:`MAX_PERIODS`, and when no period has ``min_rows`` rows.
     """
     if min_rows < 1:
         raise ValueError(f"min_rows must be at least 1, got {min_rows}")
+    if against not in ("reference", "previous"):
+        raise ValueError(f"against must be 'reference' or 'previous', got {against!r}")
     time_column = str(time_column)
     current = current.rename(columns=str)
     if time_column not in current.columns:
@@ -235,16 +263,20 @@ def compare_periods(
         ignored.append(time_column)
     parts = dict(iter(current.groupby(labels, sort=True)))
     periods = []
+    baseline, baseline_label = reference, None
     for p in span:
         part = parts.get(p)
         n = 0 if part is None else len(part)
-        comparison = None
-        if part is not None and n >= min_rows:
-            comparison = compare(reference, part, ignore=ignored, keys=keys, **kwargs)
-        periods.append(Period(str(p), p, n, comparison))
+        if part is None or n < min_rows:
+            periods.append(Period(str(p), p, n, None))
+            continue
+        comparison = compare(baseline, part, ignore=ignored, keys=keys, **kwargs)
+        periods.append(Period(str(p), p, n, comparison, baseline_label))
+        if against == "previous":
+            baseline, baseline_label = part, str(p)
     if not any(p.comparison is not None for p in periods):
         raise ValueError(
             f"no period of {freq!r} has at least {min_rows} rows; "
             "use a longer period or a lower min_rows"
         )
-    return PeriodComparison(time_column, freq, min_rows, periods, missing_time)
+    return PeriodComparison(time_column, freq, min_rows, periods, missing_time, against)

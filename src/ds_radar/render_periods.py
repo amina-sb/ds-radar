@@ -26,13 +26,14 @@ def _sentence(text: str) -> str:
 
 
 def _rows_line(res: PeriodComparison) -> str:
-    assert res.latest.comparison is not None
-    n_ref = res.latest.comparison.duplicates.n_reference
     n_cur = sum(p.n_rows for p in res.periods)
     line = (
-        f"rows: {n_ref} reference, {n_cur} current in {_plural(len(res.periods), 'period')} "
-        f"of {res.freq!r} by {res.time_column!r}, {len(res.compared)} compared"
+        f"rows: {res.n_reference} reference, {n_cur} current in "
+        f"{_plural(len(res.periods), 'period')} of {res.freq!r} by {res.time_column!r}, "
+        f"{len(res.compared)} compared"
     )
+    if res.against == "previous":
+        line += ", each with the previous compared period (the first with the reference)"
     if res.missing_time:
         line += f"; {res.missing_time} without a timestamp, left out"
     return line
@@ -49,6 +50,13 @@ def _skipped_line(res: PeriodComparison, limit: int = 10) -> str | None:
     shown = ", ".join(f"{p.label} ({p.n_rows})" for p in skipped[:limit])
     more = f" and {len(skipped) - limit} more" if len(skipped) > limit else ""
     return f"not compared, fewer than {res.min_rows} rows: {shown}{more}"
+
+
+def _baseline(p: Period) -> str:
+    """What ``p`` was compared with: a period label, the reference, or nothing."""
+    if p.comparison is None:
+        return "-"
+    return "reference" if p.baseline is None else p.baseline
 
 
 def _n_flagged(res: PeriodComparison, column: str) -> int:
@@ -136,23 +144,30 @@ def periods_to_markdown(res: PeriodComparison, *, title: str = "ds-radar report"
     else:
         out.append("No column was flagged in any period.")
 
+    previous = res.against == "previous"
+    against = (" Against |", " --- |") if previous else ("", "")
     out += [
         "",
         "## Periods",
         "",
-        "| Period | Rows | Status | Flagged columns |",
-        "| --- | ---: | --- | --- |",
+        f"| Period | Rows |{against[0]} Status | Flagged columns |",
+        f"| --- | ---: |{against[1]} --- | --- |",
     ]
     for p in res.periods:
+        baseline = ""
+        if previous:
+            baseline = f" {_md(_baseline(p))} |"
         if p.comparison is None:
-            out.append(f"| {_md(p.label)} | {p.n_rows} | not compared |  |")
+            out.append(f"| {_md(p.label)} | {p.n_rows} |{baseline} not compared |  |")
             continue
         flagged = ", ".join(f"`{_md(c)}`" for c in p.comparison.flagged())
         table = "; ".join(
             _md(f.message) for f in p.comparison.table_findings if f.status is not Status.OK
         )
         cell = "; ".join(x for x in (flagged, table) if x)
-        out.append(f"| {_md(p.label)} | {p.n_rows} | {p.comparison.status.value} | {cell} |")
+        out.append(
+            f"| {_md(p.label)} | {p.n_rows} |{baseline} {p.comparison.status.value} | {cell} |"
+        )
     return "\n".join(out) + "\n"
 
 
@@ -223,7 +238,7 @@ def _html_grid(res: PeriodComparison, names: list[str], anchors: list[str]) -> s
     return '<div class="scroll grid"><table class="grid">' + "".join(rows) + "</table></div>"
 
 
-def _html_period(p: Period, anchor: str) -> str:
+def _html_period(p: Period, anchor: str, previous: bool) -> str:
     rows = _plural(p.n_rows, "row")
     if p.comparison is None:
         return (
@@ -239,6 +254,8 @@ def _html_period(p: Period, anchor: str) -> str:
             f"<li>{_pill(report.status)} <code>{_e(name)}</code>: {_e(_notes(report))}</li>"
         )
     body = f'<ul class="findings">{"".join(items)}</ul>' if items else ""
+    if previous:
+        rows += f", against {_baseline(p)}"
     return (
         f'<section class="period" id="{anchor}"><h3>{_pill(c.status)} {_e(p.label)} '
         f'<span class="meta">{rows}</span></h3>{body}</section>'
@@ -303,6 +320,7 @@ def periods_to_html(res: PeriodComparison, *, title: str = "ds-radar report") ->
         _html_grid(res, names, anchors),
         "<h2>Periods</h2>",
     ]
-    out += [_html_period(p, a) for p, a in zip(res.periods, anchors, strict=True)]
+    previous = res.against == "previous"
+    out += [_html_period(p, a, previous) for p, a in zip(res.periods, anchors, strict=True)]
     out.append("</main></body></html>")
     return "\n".join(out) + "\n"

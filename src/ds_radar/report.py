@@ -204,8 +204,10 @@ def periods_to_dict(
     """A :class:`~ds_radar.periods.PeriodComparison` as JSON-compatible data.
 
     ``periods`` lists every period with its full comparison in the layout of
-    :func:`to_dict` (``null`` for a period that was not compared); ``columns``
-    summarises each column over the periods, with the label of its onset.
+    :func:`to_dict` (``null`` for a period that was not compared) and the
+    label of the period it was compared with in ``baseline`` (``null`` for
+    the reference); ``columns`` summarises each column over the periods, with
+    the label of its onset.
     """
     from ds_radar import __version__
 
@@ -232,6 +234,8 @@ def periods_to_dict(
         "time_column": result.time_column,
         "freq": result.freq,
         "min_rows": result.min_rows,
+        "against": result.against,
+        "n_reference": result.n_reference,
         "missing_time": result.missing_time,
         "latest": result.latest.label,
         "columns": columns,
@@ -242,6 +246,7 @@ def periods_to_dict(
                 "end": p.end.isoformat(),
                 "n_rows": p.n_rows,
                 "status": None if p.status is None else p.status.value,
+                "baseline": p.baseline,
                 "comparison": (
                     None if p.comparison is None else to_dict(p.comparison, max_values=max_values)
                 ),

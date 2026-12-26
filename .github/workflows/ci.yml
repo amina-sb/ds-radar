@@ -49,6 +49,10 @@ jobs:
             --config examples/radar.json --by-period submitted_at --freq W \
             --fail-on never -o weekly.html
           grep -q 'class="grid"' weekly.html
+          ds-radar examples/data/applications_2026-10.csv examples/data/applications_2026-11.csv \
+            --config examples/radar.json --by-period submitted_at --freq W --against previous \
+            --fail-on never -f json -o steps.json
+          python -c "import json; p = json.load(open('steps.json'))['periods']; assert p[1]['baseline'] == p[0]['label']"
       - name: Gate the bundled example on changes since a previous report
         run: |
           set -- examples/data/applications_2026-10.csv examples/data/applications_2026-11.csv \

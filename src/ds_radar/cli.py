@@ -158,6 +158,12 @@ def _parser() -> argparse.ArgumentParser:
         help="with --by-period: compare only periods with at least this many rows "
         "(default: %(default)s)",
     )
+    g.add_argument(
+        "--against",
+        choices=("reference", "previous"),
+        help="with --by-period: compare each period with the reference snapshot (default) or "
+        "with the previous compared period, which flags sudden changes but not slow trends",
+    )
 
     g = p.add_argument_group("output")
     g.add_argument(
@@ -247,6 +253,7 @@ def _run(args: argparse.Namespace) -> Comparison | PeriodComparison:
                 time_column=args.by_period,
                 freq=args.freq,
                 min_rows=args.min_rows,
+                against=args.against or "reference",
                 **options,
             )
         return compare(reference, current, **options)
@@ -285,6 +292,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--fail-on-new needs --previous")
     if args.by_period is not None and args.previous is not None:
         parser.error("--previous cannot be combined with --by-period")
+    if args.against is not None and args.by_period is None:
+        parser.error("--against needs --by-period")
     fmt = args.format
     if fmt is None:
         suffix = Path(args.output).suffix.lower() if args.output else ""
