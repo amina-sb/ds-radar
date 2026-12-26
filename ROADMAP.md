@@ -9,7 +9,9 @@ Status legend: `[x]` done, `[ ]` planned.
 and the comparison with the previous run's report; 0.3.0 adds integer key
 detection and the multivariate check; 0.4.0 adds the comparison by period.
 
-**Next up:** compare each period with the previous one (After 0.4.0).
+**Next up:** release 0.5.0 with the comparison against the previous period.
+The release tags cannot be pushed from the scheduled runs (the push is
+refused), so v0.1.0 to v0.4.0 still need to be tagged by hand.
 
 ## Stage 1 - Drift metrics (done)
 
@@ -81,11 +83,16 @@ detection and the multivariate check; 0.4.0 adds the comparison by period.
 
 - [ ] Push the release tags (v0.1.0 to v0.4.0) and create their GitHub
       releases; the CHANGELOG compare links point to them
-- [ ] Compare each period with the previous one instead of a fixed reference
-      (`compare_periods(..., against="previous")`), for seasonal data where
-      only sudden changes matter
+- [x] Compare each period with the previous one instead of a fixed reference
+      (`compare_periods(..., against="previous")`, `--against previous`), for
+      trending or seasonal data where only sudden changes matter; about 1.6
+      times the false alarms per period when periods are small
+      (docs/design.md section 12)
 
 ## Ideas
+
+- Compare each period with the same period one season earlier (a day with
+  the same weekday a week before), for data with a weekly pattern sliced by day
 
 - Weight columns by importance instead of worst-of grading
 - Drift on a sample with a confidence interval for very large tables

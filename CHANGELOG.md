@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `compare_periods(..., against="previous")` compares each period with the
+  previous compared period (the first with the reference), so a slow trend or
+  a seasonal mix is not flagged and a sudden change shows in the period where
+  it happens. `Period.baseline` names the period used and
+  `PeriodComparison.n_reference` the reference's row count (#5).
+- `--against reference|previous` on the command line with `--by-period`.
+- Reports by period say what each period was compared with: the rows line,
+  an Against column in the Markdown period table, the baseline in each HTML
+  period section, and `against`, `n_reference` and a per-period `baseline` in
+  the JSON report (added within schema version 1).
+- False-alarm rates against the previous period in
+  `benchmarks/period_false_alarms.py` and docs/design.md, section 12.
+
 ## [0.4.0] - 2026-12-25
 
 Comparison of a current table period by period.
