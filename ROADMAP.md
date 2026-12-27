@@ -9,7 +9,8 @@ Status legend: `[x]` done, `[ ]` planned.
 and the comparison with the previous run's report; 0.3.0 adds integer key
 detection and the multivariate check; 0.4.0 adds the comparison by period.
 
-**Next up:** release 0.5.0 with the comparison against the previous period.
+**Next up:** release 0.5.0 with the comparisons against the previous period
+and the previous season.
 The release tags cannot be pushed from the scheduled runs (the push is
 refused), so v0.1.0 to v0.4.0 still need to be tagged by hand.
 
@@ -88,11 +89,12 @@ refused), so v0.1.0 to v0.4.0 still need to be tagged by hand.
       trending or seasonal data where only sudden changes matter; about 1.6
       times the false alarms per period when periods are small
       (docs/design.md section 12)
+- [x] Compare each period with the same period one season earlier
+      (`against="season"`, `--against season --season 7`), for data with a
+      weekly pattern sliced by day; measured on patterned and pattern-free
+      data (docs/design.md section 12)
 
 ## Ideas
-
-- Compare each period with the same period one season earlier (a day with
-  the same weekday a week before), for data with a weekly pattern sliced by day
 
 - Weight columns by importance instead of worst-of grading
 - Drift on a sample with a confidence interval for very large tables

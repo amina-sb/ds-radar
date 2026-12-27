@@ -7,7 +7,9 @@ and ``compare_periods`` runs one comparison per period, so the chance that
 the worst period is flagged grows with the number of periods. The table gives
 that chance for a few period counts and sizes, at the default ``alpha`` and at
 ``alpha`` divided by the number of periods, for periods compared with the
-reference and with the previous period (``against="previous"``).
+reference, with the previous period (``against="previous"``) and with the
+period a week earlier (``against="season"``, ``season=7``; with seven periods
+or fewer that is the reference, so only thirty periods are run).
 
 Usage::
 
@@ -61,6 +63,7 @@ def false_alarm_rates(
             by_day(rng, n_periods, rows),
             time_column="created_at",
             against=against,
+            season=7 if against == "season" else None,
             thresholds=thresholds,
         )
         runs += res.status is not Status.OK
@@ -74,8 +77,8 @@ def main() -> None:
     print("against    periods  rows  alpha     any period flagged  periods flagged")
     start = time.perf_counter()
     against: Against
-    for against in ("reference", "previous"):
-        for n_periods in (1, 7, 30):
+    for against in ("reference", "previous", "season"):
+        for n_periods in (1, 7, 30) if against != "season" else (30,):
             for rows in (200, 2_000):
                 for alpha in sorted({0.01, 0.01 / n_periods}, reverse=True):
                     any_rate, period_rate = false_alarm_rates(

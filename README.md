@@ -314,10 +314,13 @@ data shows up as a period with no rows; periods with fewer than `min_rows`
 rows (100 by default) are listed but not compared. Other keyword arguments go
 to `compare`. `res.statuses()` and `res.values("psi")` give column-by-period
 tables. With `against="previous"` each period is compared with the previous
-compared one (the first with the reference), for data with a trend or a
-seasonal mix where only a sudden change should be flagged. On the command line
-this is `--by-period created_at --freq D`, with `--against previous` for the
-second mode (below). Each period is graded at the same `alpha`, so the more periods, the
+compared one (the first with the reference), for data with a trend where only
+a sudden change should be flagged. With `against="season", season=7` each day
+is compared with the same weekday a week earlier (the first week with the
+reference), so a weekly pattern sliced by day is not flagged; a lasting change
+is flagged for one season. On the command line this is
+`--by-period created_at --freq D`, with `--against previous` or
+`--against season --season 7` for the other modes (below). Each period is graded at the same `alpha`, so the more periods, the
 more likely one of them is flagged by chance; docs/design.md, section 12, has
 measured rates and when to lower `alpha`.
 
@@ -366,7 +369,9 @@ to the worst week and `--min-rows` sets the smallest week that is compared.
 The time column is parsed as timestamps in the current file and need not be in
 the reference. With `-o weekly.html` the report is a column-by-week grid in
 which each cell links to that week's findings. `--against previous` compares
-each week with the week before instead. `--previous` does not combine with
+each week with the week before instead, and `--against season --season 52`
+with the week 52 weeks earlier (with `--freq M --season 12`, the same month a
+year earlier). `--previous` does not combine with
 `--by-period`.
 
 Settings that belong to a pipeline go in a JSON file passed with `--config`:

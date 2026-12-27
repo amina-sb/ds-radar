@@ -20,6 +20,16 @@ All notable changes to this project are documented here. The format follows
   the JSON report (added within schema version 1).
 - False-alarm rates against the previous period in
   `benchmarks/period_false_alarms.py` and docs/design.md, section 12.
+- `compare_periods(..., against="season", season=7)` compares each period
+  with the latest compared period a whole number of seasons earlier (a day
+  with the same weekday a week before), and the first season with the
+  reference. A weekly pattern sliced by day is not flagged: 1.8% of days in
+  weeks 2-4 against 29.6% for the reference and 30.0% for the previous day
+  (`benchmarks/period_weekly_pattern.py`); a lasting change is flagged for one
+  season. `PeriodComparison.season` records the length.
+- `--against season --season N` on the command line; the reports name the
+  season, and the JSON report has a `season` key (null for the other modes,
+  added within schema version 1).
 
 ## [0.4.0] - 2026-12-25
 

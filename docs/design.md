@@ -847,7 +847,8 @@ that spans several days or months (a backfill, a month of appended batches)
 raises a second question: since when? `compare_periods` slices the current
 table by a timestamp column into calendar periods and runs `compare` on each
 slice against the whole reference, or, with `against="previous"`, against
-the period before it.
+the period before it, or, with `against="season"`, against the period one
+season earlier.
 
 ### Slicing
 
@@ -992,6 +993,72 @@ both modes. The advice of the previous subsection applies with more force:
 when the worst period gates a pipeline, use periods of a few thousand rows or
 lower `--alpha`.
 
+### Against the same period a season earlier
+
+Neither mode handles data with a pattern inside the period sequence: a shop
+whose weekend orders are larger and come more often from the app, sliced by
+day. Against the reference (a mix of weekdays and weekends) every weekend is
+flagged; against the previous period every Saturday is flagged (it differs
+from Friday) and every Monday (it differs from Sunday).
+`compare_periods(..., against="season", season=7)` compares each day with the
+same weekday a week earlier, the comparison a person would make by hand.
+
+The baseline is the latest compared period at the same position in the
+season, `i mod season` along the full list of periods, gaps included. When the
+day a week earlier was a gap or below `min_rows`, the same weekday two weeks
+earlier is used, and so on; when there is none (the first season, or a
+weekday that was never compared), the reference. Falling back to the
+reference immediately after a gap was the alternative. It is simpler but
+replaces a like-for-like comparison with one that is known to misfire on
+patterned data for exactly the periods that follow an outage. The previous
+mode is the same rule with a season of one period, and the code runs both
+through one loop.
+
+`benchmarks/period_weekly_pattern.py` draws a reference of two weeks and a
+current table of four weeks, 400 rows a day, with weekend order values half a
+standard deviation higher (on the log scale) and the app share doubled from
+25% to 50%; nothing else changes. Share of days flagged, 50 runs:
+
+| Against | All days | Weekdays | Weekends | Weeks 2-4 |
+| --- | ---: | ---: | ---: | ---: |
+| reference | 29.9% | 2.3% | 99.0% | 29.6% |
+| previous | 26.6% | 16.9% | 50.7% | 30.0% |
+| season (7) | 9.1% | 2.1% | 26.5% | 1.8% |
+
+The first week against the season is the reference comparison (its weekends
+are flagged), after which the rate falls to that of noise. With a lasting
+step of half a standard deviation on every day from the Wednesday of the
+third week:
+
+| Against | Step day flagged | Next 6 days | Days 23-27 |
+| --- | ---: | ---: | ---: |
+| reference | 88.0% | 97.0% | 98.4% |
+| previous | 100.0% | 34.7% | 21.2% |
+| season (7) | 100.0% | 100.0% | 2.8% |
+
+Against the season a lasting change is flagged for one full season, the
+step day and the six days compared with pre-step days, and then disappears
+once both sides of every comparison are past the step. `onset` follows: it is
+defined only while the run of flagged days reaches the latest period. The
+previous mode flags the step day and then whichever days differ from the day
+before for other reasons (the Saturdays and Mondays); the reference mode
+flags everything after the step, weekends included.
+
+Without a pattern the seasonal comparison has the false-alarm rate of the
+previous mode, because each comparison is again two small samples:
+`benchmarks/period_false_alarms.py` with thirty daily periods of 200 rows
+flags 8.2% of periods at `alpha = 0.01` (8.8% for the previous mode, 5.5%
+against the reference), with a flagged period in 88.5% of runs, and 0.2% of
+periods (4.5% of runs) at `alpha / 30`; at 2,000 rows no period is flagged.
+
+The season is a number of periods, not a calendar offset. That is exact for
+days in a week and months in a year, and close for weeks in a year (a year
+has 52 or 53 ISO weeks, so `season=52` drifts by a week every few years).
+Calendar offsets (`"1Y"`) were considered, but they need a rule for periods
+with no counterpart (29 February) and would make the phase of a period
+depend on the calendar rather than on its position in the list, which is
+what the report shows.
+
 ### Reports by period
 
 The text report draws one character per period (`.` ok, `w` warn, `D` drift,
@@ -1024,9 +1091,11 @@ in question (`compare` on that slice) is the place for them.
 - Against the reference, data with a seasonal pattern (weekend traffic,
   month-end batches) is flagged on the periods that differ from the
   reference's mix. Against the previous period, a weekly pattern sliced by
-  day is still flagged where the days differ (Friday against Saturday); slice
-  by week, or compare each day with the same day a week earlier, which is not
-  implemented.
+  day is still flagged where the days differ (Friday against Saturday); use
+  `against="season"` or slice by week.
+- Against the season, the first season is compared with the reference and is
+  flagged like it, and a pattern that is not periodic in whole periods
+  (month-end batches sliced by day, Easter) is not lined up.
 - Against the previous period, a slow change is not flagged, however far it
   goes in total; run the comparison against the reference as well to see
   that.
