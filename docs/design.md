@@ -655,6 +655,28 @@ known keys keeps working.
   columns, and `importance` as a list of `{column, auc_drop}`, largest first,
   since a list keeps the order and an object need not), or `null` when it was
   not requested or not run. Added after 0.2.0, within schema version 1.
+- `bins` holds a compared column's bin counts when the report is written with
+  `bins=True` (`--bin-counts`), else `null`. Added after 0.5.0, within schema
+  version 1. A numeric column stores its interior `edges` (the last bin is
+  open, `(e_k, inf)`, so storing its edge would be redundant) and a
+  categorical one its `labels`, each with the `reference` and `current`
+  counts. That is exactly what PSI, the chi-square test and the HTML chart
+  are computed from, so a stored report can be re-drawn and its numbers
+  checked without the snapshots; `report.bins_from_dict` reads an entry back
+  into a `BinnedCounts`, and the tests recompute PSI and chi-square from it
+  bit for bit.
+
+  The counts are opt-in and uncapped. Opt-in, because a categorical column
+  with thousands of values adds thousands of entries to a report that is
+  otherwise a few kilobytes per column; uncapped, because a truncated count
+  vector would not reproduce the statistics, which is the point of storing
+  it. KS needs the raw values and cannot be recomputed from the bins; it is
+  stored as before. An edge is an observed reference value, so it is
+  infinite only when the reference holds infinities; JSON has no literal for
+  them and such edges are written as the strings `"inf"` / `"-inf"`, which
+  `float()` reads back (`null` would lose the sign). Category labels go
+  through the same conversion as the category lists, so a timestamp category
+  comes back as its ISO string, not a `Timestamp`.
 
 ### Text and Markdown
 
