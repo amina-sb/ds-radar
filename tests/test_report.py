@@ -6,7 +6,16 @@ import pytest
 from synthetic import customers, drifted
 
 from ds_radar import Comparison, compare
-from ds_radar.report import SCHEMA_VERSION, _scalar, to_dict, to_json
+from ds_radar.metrics import chi_square_from_counts, psi_from_counts
+from ds_radar.periods import compare_periods
+from ds_radar.report import (
+    SCHEMA_VERSION,
+    _scalar,
+    bins_from_dict,
+    periods_to_dict,
+    to_dict,
+    to_json,
+)
 
 
 @pytest.fixture(scope="module")
@@ -123,3 +132,88 @@ def test_multivariate_entry() -> None:
 
 def test_multivariate_is_null_when_not_requested(drifted_comparison: Comparison) -> None:
     assert to_dict(drifted_comparison)["multivariate"] is None
+
+
+def test_bins_are_null_unless_requested(drifted_comparison: Comparison) -> None:
+    assert all(c["bins"] is None for c in to_dict(drifted_comparison)["columns"])
+
+
+def test_stored_bins_reproduce_the_drift_statistics(drifted_comparison: Comparison) -> None:
+    data = json.loads(to_json(drifted_comparison, bins=True))
+    checked = 0
+    for col in data["columns"]:
+        bins = bins_from_dict(col)
+        if not col["drift"]:
+            assert bins is None  # skipped or not comparable
+            continue
+        assert bins is not None
+        original = drifted_comparison.column(col["column"]).bins
+        assert original is not None
+        np.testing.assert_array_equal(bins.reference, original.reference)
+        np.testing.assert_array_equal(bins.current, original.current)
+        assert psi_from_counts(bins.reference, bins.current) == col["drift"]["psi"]["statistic"]
+        chi = chi_square_from_counts(bins.reference, bins.current)
+        assert chi.statistic == col["drift"]["chi_square"]["statistic"]
+        assert chi.p_value == col["drift"]["chi_square"]["p_value"]
+        checked += 1
+    assert checked >= 3
+
+
+def test_numeric_bins_keep_edges_and_the_open_last_bin() -> None:
+    rng = np.random.default_rng(1)
+    ref = pd.DataFrame({"x": rng.normal(0.0, 1.0, 100)})
+    cur = pd.DataFrame({"x": rng.normal(0.5, 1.0, 100)})
+    res = compare(ref, cur)
+    col = to_dict(res, bins=True)["columns"][0]
+    assert len(col["bins"]["edges"]) == 9
+    assert sum(col["bins"]["current"]) == 100
+    bins = bins_from_dict(col)
+    assert bins is not None
+    assert bins.labels == res.column("x").bins.labels  # type: ignore[union-attr]
+    assert bins.labels[-1] == float("inf")
+
+
+def test_infinite_edges_are_written_as_strings() -> None:
+    ref = pd.DataFrame({"x": [1.0, np.inf] * 50})
+    cur = pd.DataFrame({"x": [1.0, 2.0] * 50})
+    text = to_json(compare(ref, cur), bins=True)
+    col = json.loads(text)["columns"][0]
+    assert "inf" in col["bins"]["edges"]
+    bins = bins_from_dict(col)
+    assert bins is not None and np.isinf(bins.labels).sum() == 2
+
+
+def test_categorical_bins_list_every_category() -> None:
+    ref = pd.DataFrame({"city": ["a", "b"] * 50})
+    cur = pd.DataFrame({"city": [f"c{i}" for i in range(30)] + ["a"] * 70})
+    col = to_dict(compare(ref, cur), max_values=5, bins=True)["columns"][0]
+    assert col["bins"]["labels"][:2] == ["a", "b"]
+    assert len(col["bins"]["labels"]) == 32  # not capped by max_values
+    assert col["bins"]["reference"][:2] == [50, 50]
+
+
+def test_bins_from_dict_rejects_mismatched_counts() -> None:
+    entry = {
+        "column": "x",
+        "kind": "categorical",
+        "bins": {"labels": ["a", "b"], "reference": [1, 2], "current": [3]},
+    }
+    with pytest.raises(ValueError, match="2 bins"):
+        bins_from_dict(entry)
+
+
+def test_period_reports_pass_bins_on() -> None:
+    rng = np.random.default_rng(5)
+    ref = customers(rng, 1_000, 0, "2026-10-01")
+    cur = customers(rng, 1_000, 1_000, "2026-11-01")
+    res = compare_periods(ref, cur, time_column="signup_at", freq="W", min_rows=50)
+    data = periods_to_dict(res, bins=True)
+    compared = [p["comparison"] for p in data["periods"] if p["comparison"] is not None]
+    assert compared
+    assert any(c["bins"] is not None for p in compared for c in p["columns"])
+    assert all(
+        c["bins"] is None
+        for p in periods_to_dict(res)["periods"]
+        if p["comparison"] is not None
+        for c in p["comparison"]["columns"]
+    )
