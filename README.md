@@ -374,6 +374,35 @@ with the week 52 weeks earlier (with `--freq M --season 12`, the same month a
 year earlier). `--previous` does not combine with
 `--by-period`.
 
+The JSON report keeps every statistic but not, by default, the bins behind
+them. `--bin-counts` (`to_json(..., bins=True)` from Python) adds each compared
+column's bin edges or categories with the reference and current counts, so a
+stored report can be re-drawn or its PSI checked later without the snapshots:
+
+```python
+import json
+
+import numpy as np
+import pandas as pd
+
+from ds_radar import compare
+from ds_radar.metrics import psi_from_counts
+from ds_radar.report import bins_from_dict, to_json
+
+rng = np.random.default_rng(0)
+ref = pd.DataFrame({"spend": rng.lognormal(3, 1, 5_000)})
+cur = pd.DataFrame({"spend": rng.lognormal(3.2, 1, 5_000)})
+stored = json.loads(to_json(compare(ref, cur), bins=True))  # e.g. read back from disk
+
+col = stored["columns"][0]
+bins = bins_from_dict(col)
+print(bins.labels[:3], bins.reference[:3], bins.current[:3])
+assert psi_from_counts(bins.reference, bins.current) == col["drift"]["psi"]["statistic"]
+```
+
+The counts are not capped like the category lists, so a categorical column
+with many values makes the report correspondingly larger.
+
 Settings that belong to a pipeline go in a JSON file passed with `--config`:
 
 ```json
