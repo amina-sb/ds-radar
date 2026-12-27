@@ -184,6 +184,12 @@ def _parser() -> argparse.ArgumentParser:
         "--title", default="ds-radar report", help="title of the Markdown and HTML reports"
     )
     g.add_argument(
+        "--bin-counts",
+        action="store_true",
+        help="json format: store each column's bins and counts, so the report can be re-drawn "
+        "or checked later without the snapshots",
+    )
+    g.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -277,7 +283,7 @@ def _render(
 ) -> str:
     if isinstance(res, PeriodComparison):
         if fmt == "json":
-            return periods_to_json(res) + "\n"
+            return periods_to_json(res, bins=args.bin_counts) + "\n"
         if fmt == "markdown":
             return periods_to_markdown(res, title=args.title)
         if fmt == "html":
@@ -285,7 +291,7 @@ def _render(
         return periods_to_text(res, verbose=args.verbose)
     if fmt == "json":
         # the comparison alone, so this report can be the next run's --previous
-        return to_json(res) + "\n"
+        return to_json(res, bins=args.bin_counts) + "\n"
     if fmt == "markdown":
         return to_markdown(res, title=args.title, diff=diff)
     if fmt == "html":
@@ -310,6 +316,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if fmt is None:
         suffix = Path(args.output).suffix.lower() if args.output else ""
         fmt = _SUFFIX_FORMAT.get(suffix, "text")
+    if args.bin_counts and fmt != "json":
+        parser.error(f"--bin-counts applies to the json format, not {fmt}")
     try:
         # read before comparing: fail fast on a bad file, and allow --previous
         # and --output to be the same file

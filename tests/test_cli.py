@@ -435,6 +435,32 @@ def test_by_period_json_and_markdown(
     assert out.startswith("# By month\n") and "| `age` | drift | 2026-12 | 1 |" in out
 
 
+def test_bin_counts_go_into_the_json_report(
+    snapshots: dict[str, Path], months: dict[str, Path], capsys: Capture
+) -> None:
+    args = [snapshots["ref"], snapshots["drifted"], "--dates", "signup_at", "-f", "json"]
+    plain = json.loads(_run(args, capsys)[1])
+    stored = json.loads(_run([*args, "--bin-counts"], capsys)[1])
+    assert all(c["bins"] is None for c in plain["columns"])
+    age = next(c for c in stored["columns"] if c["column"] == "age")
+    assert sum(age["bins"]["reference"]) == age["n_reference"] - age["missing"]["missing_reference"]
+    for c in stored["columns"]:
+        c["bins"] = None
+    assert stored == plain
+
+    by_month = [months["ref"], months["cur"], "--by-period", "signup_at", "--freq", "M"]
+    data = json.loads(_run([*by_month, "-f", "json", "--bin-counts"], capsys)[1])
+    latest = data["periods"][-1]["comparison"]
+    assert next(c for c in latest["columns"] if c["column"] == "age")["bins"] is not None
+
+
+def test_bin_counts_need_the_json_format(snapshots: dict[str, Path], capsys: Capture) -> None:
+    with pytest.raises(SystemExit) as e:
+        main([str(snapshots["ref"]), str(snapshots["same"]), "--bin-counts", "-f", "markdown"])
+    assert e.value.code == 2
+    assert "--bin-counts applies to the json format" in capsys.readouterr().err
+
+
 def test_by_period_rejects_previous(
     months: dict[str, Path], capsys: Capture, tmp_path: Path
 ) -> None:

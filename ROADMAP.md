@@ -10,8 +10,8 @@ and the comparison with the previous run's report; 0.3.0 adds integer key
 detection and the multivariate check; 0.4.0 adds the comparison by period;
 0.5.0 compares periods with the previous period or the previous season.
 
-**Next up:** optional bin counts in the JSON report (Ideas), so a stored
-report can be re-drawn. The release tags cannot be pushed from the scheduled
+**Next up:** re-draw the HTML report from a stored JSON report, now that it
+can hold the bin counts. The release tags cannot be pushed from the scheduled
 runs (the push is refused), so v0.1.0 to v0.5.0 still need to be tagged by
 hand.
 
@@ -96,9 +96,15 @@ hand.
       data (docs/design.md section 12)
 - [x] Release 0.5.0 (comparison with the previous period and season)
 
+## After 0.5.0
+
+- [x] Optional bin counts in the JSON report (`bins=True`, `--bin-counts`)
+      and `bins_from_dict` to read them back; PSI and chi-square recompute
+      exactly from the stored counts (docs/design.md section 11)
+- [ ] Re-draw the HTML report from a stored JSON report
+
 ## Ideas
 
 - Weight columns by importance instead of worst-of grading
 - Drift on a sample with a confidence interval for very large tables
-- Optional bin counts in the JSON report, so a stored report can be re-drawn
 - Rust or Go core for the binning pass, only if profiling shows it matters

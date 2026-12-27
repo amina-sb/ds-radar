@@ -9,6 +9,10 @@ fields are only added within a version, never renamed or removed.
 Numbers that are undefined (``nan``, e.g. the top-value share of an all-missing
 column) become ``null``, as JSON has no NaN. Category values keep their JSON
 type when they have one and are otherwise written with ``str``.
+
+With ``bins=True`` each compared column also carries the counts its PSI and
+chi-square test were computed from, so a stored report can be re-drawn or
+checked without the snapshots; :func:`bins_from_dict` reads them back.
 """
 
 from __future__ import annotations
@@ -16,12 +20,14 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import asdict
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from ds_radar.binning import BinnedCounts, ColumnKind
 from ds_radar.compare import ColumnReport, Comparison, Finding, Status
 from ds_radar.multivariate import DomainClassifierResult
 from ds_radar.periods import PeriodComparison
@@ -127,7 +133,53 @@ def _multivariate(m: DomainClassifierResult) -> dict[str, Any]:
     }
 
 
-def _column(c: ColumnReport, limit: int) -> dict[str, Any]:
+def _edge(x: float) -> float | str:
+    # an edge is an observed reference value, so it is infinite only if the
+    # reference holds infinities; JSON has no literal for them
+    if math.isfinite(x):
+        return x
+    return "inf" if x > 0 else "-inf"
+
+
+def _bins(b: BinnedCounts) -> dict[str, Any]:
+    out: dict[str, Any]
+    if b.kind is ColumnKind.NUMERIC:
+        out = {"edges": [_edge(float(e)) for e in b.labels[:-1]]}
+    else:
+        out = {"labels": [_scalar(v) for v in b.labels]}
+    out["reference"] = b.reference.tolist()
+    out["current"] = b.current.tolist()
+    return out
+
+
+def bins_from_dict(column: Mapping[str, Any]) -> BinnedCounts | None:
+    """The bin counts of one column entry of a report written with ``bins=True``.
+
+    ``column`` is an element of the report's ``columns`` list. Returns
+    ``None`` when the entry has no counts: the report was written without
+    them, or the column's distribution was not compared. Numeric bins get
+    their ``inf`` last label back; categorical labels are the JSON values
+    (a timestamp category comes back as its ISO string).
+    """
+    entry = column.get("bins")
+    if entry is None:
+        return None
+    kind = ColumnKind(column["kind"])
+    if kind is ColumnKind.NUMERIC:
+        labels: list[Any] = [float(e) for e in entry["edges"]] + [float("inf")]
+    else:
+        labels = list(entry["labels"])
+    ref = np.asarray(entry["reference"], dtype=np.int64)
+    cur = np.asarray(entry["current"], dtype=np.int64)
+    if not len(labels) == ref.size == cur.size:
+        raise ValueError(
+            f"column {column.get('column')!r}: {len(labels)} bins but "
+            f"{ref.size} reference and {cur.size} current counts"
+        )
+    return BinnedCounts(kind, labels, ref, cur)
+
+
+def _column(c: ColumnReport, limit: int, bins: bool) -> dict[str, Any]:
     const = c.constant
     return {
         "column": c.column,
@@ -151,14 +203,20 @@ def _column(c: ColumnReport, limit: int) -> dict[str, Any]:
         },
         "cardinality": None if c.cardinality is None else _cardinality(c.cardinality, limit),
         "range": None if c.value_range is None else _range(c.value_range),
+        "bins": _bins(c.bins) if bins and c.bins is not None else None,
     }
 
 
-def to_dict(comparison: Comparison, *, max_values: int = MAX_LISTED_VALUES) -> dict[str, Any]:
+def to_dict(
+    comparison: Comparison, *, max_values: int = MAX_LISTED_VALUES, bins: bool = False
+) -> dict[str, Any]:
     """Everything in ``comparison`` as JSON-compatible dicts and lists.
 
     ``max_values`` caps the new / vanished category lists of each column;
-    ``n_new`` and ``n_vanished`` give the full counts.
+    ``n_new`` and ``n_vanished`` give the full counts. ``bins`` adds each
+    compared column's bin edges or categories and counts under ``bins``
+    (``null`` otherwise). The counts are not capped: a categorical column
+    adds one entry per category seen in either snapshot.
     """
     from ds_radar import __version__
 
@@ -187,7 +245,7 @@ def to_dict(comparison: Comparison, *, max_values: int = MAX_LISTED_VALUES) -> d
         "duplicates": _duplicates(comparison.duplicates),
         "table_findings": [_table_finding(f) for f in comparison.table_findings],
         "multivariate": None if mv is None else _multivariate(mv),
-        "columns": [_column(c, max_values) for c in comparison.columns],
+        "columns": [_column(c, max_values, bins) for c in comparison.columns],
         "ignored": list(comparison.ignored),
         "thresholds": asdict(comparison.thresholds),
     }
@@ -199,7 +257,7 @@ def to_json(comparison: Comparison, *, indent: int | None = 2, **kwargs: Any) ->
 
 
 def periods_to_dict(
-    result: PeriodComparison, *, max_values: int = MAX_LISTED_VALUES
+    result: PeriodComparison, *, max_values: int = MAX_LISTED_VALUES, bins: bool = False
 ) -> dict[str, Any]:
     """A :class:`~ds_radar.periods.PeriodComparison` as JSON-compatible data.
 
@@ -207,7 +265,8 @@ def periods_to_dict(
     :func:`to_dict` (``null`` for a period that was not compared) and the
     label of the period it was compared with in ``baseline`` (``null`` for
     the reference); ``columns`` summarises each column over the periods, with
-    the label of its onset.
+    the label of its onset. ``max_values`` and ``bins`` apply to each
+    period's comparison as in :func:`to_dict`.
     """
     from ds_radar import __version__
 
@@ -249,7 +308,9 @@ def periods_to_dict(
                 "status": None if p.status is None else p.status.value,
                 "baseline": p.baseline,
                 "comparison": (
-                    None if p.comparison is None else to_dict(p.comparison, max_values=max_values)
+                    None
+                    if p.comparison is None
+                    else to_dict(p.comparison, max_values=max_values, bins=bins)
                 ),
             }
             for p in result.periods

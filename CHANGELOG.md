@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `to_dict` / `to_json` / `periods_to_dict` / `periods_to_json` take
+  `bins=True` to store each compared column's bin edges or categories with
+  the reference and current counts under `bins` (`null` otherwise; added
+  within schema version 1), and `ds_radar.report.bins_from_dict` reads them
+  back, so a stored report can be re-drawn or its PSI and chi-square checked
+  without the snapshots (#6).
+- `--bin-counts` on the command line for the JSON format.
+
 ## [0.5.0] - 2026-12-26
 
 Comparisons by period against the previous period and the previous season.
