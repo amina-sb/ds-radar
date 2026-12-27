@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
+Comparisons by period against the previous period and the previous season.
+
 ### Added
 
 - `compare_periods(..., against="previous")` compares each period with the
@@ -178,7 +182,8 @@ First release: the MVP (stages 1-4 of the roadmap).
 
 - Parse errors in a snapshot file now name the file.
 
-[Unreleased]: https://github.com/amina-sb/ds-radar/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/amina-sb/ds-radar/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/amina-sb/ds-radar/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/amina-sb/ds-radar/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/amina-sb/ds-radar/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/amina-sb/ds-radar/compare/v0.1.0...v0.2.0

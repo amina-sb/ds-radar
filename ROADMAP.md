@@ -7,12 +7,13 @@ Status legend: `[x]` done, `[ ]` planned.
 
 **Released:** 0.1.0 completes the MVP (stages 1-4); 0.2.0 adds the range check
 and the comparison with the previous run's report; 0.3.0 adds integer key
-detection and the multivariate check; 0.4.0 adds the comparison by period.
+detection and the multivariate check; 0.4.0 adds the comparison by period;
+0.5.0 compares periods with the previous period or the previous season.
 
-**Next up:** release 0.5.0 with the comparisons against the previous period
-and the previous season.
-The release tags cannot be pushed from the scheduled runs (the push is
-refused), so v0.1.0 to v0.4.0 still need to be tagged by hand.
+**Next up:** optional bin counts in the JSON report (Ideas), so a stored
+report can be re-drawn. The release tags cannot be pushed from the scheduled
+runs (the push is refused), so v0.1.0 to v0.5.0 still need to be tagged by
+hand.
 
 ## Stage 1 - Drift metrics (done)
 
@@ -82,7 +83,7 @@ refused), so v0.1.0 to v0.4.0 still need to be tagged by hand.
 
 ## After 0.4.0
 
-- [ ] Push the release tags (v0.1.0 to v0.4.0) and create their GitHub
+- [ ] Push the release tags (v0.1.0 to v0.5.0) and create their GitHub
       releases; the CHANGELOG compare links point to them
 - [x] Compare each period with the previous one instead of a fixed reference
       (`compare_periods(..., against="previous")`, `--against previous`), for
@@ -93,6 +94,7 @@ refused), so v0.1.0 to v0.4.0 still need to be tagged by hand.
       (`against="season"`, `--against season --season 7`), for data with a
       weekly pattern sliced by day; measured on patterned and pattern-free
       data (docs/design.md section 12)
+- [x] Release 0.5.0 (comparison with the previous period and season)
 
 ## Ideas
 
