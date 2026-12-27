@@ -8,7 +8,9 @@ shows when a problem started and whether it is still there.
 
 With ``against="previous"`` each period is compared with the one before it
 instead, for data with a trend or a seasonal mix where only a sudden change
-matters.
+matters. With ``against="season"`` each period is compared with the period
+one season earlier (a day with the same weekday a week before), for data with
+a regular pattern within the season.
 
 Every period between the first and the last timestamp is listed, so a gap in
 the data shows up as a period with no rows. Periods with fewer than
@@ -31,7 +33,7 @@ from ds_radar.compare import Comparison, Status, compare
 # (a 1970 default, a two-digit year) gives tens of thousands, nearly all empty.
 MAX_PERIODS = 1_000
 
-Against = Literal["reference", "previous"]
+Against = Literal["reference", "previous", "season"]
 
 
 @dataclass(frozen=True)
@@ -69,8 +71,9 @@ class PeriodComparison:
     """Result of :func:`compare_periods`.
 
     ``missing_time`` counts rows of the current table without a timestamp,
-    which belong to no period and are not compared. ``against`` is
-    ``"reference"`` or ``"previous"``, as passed to :func:`compare_periods`.
+    which belong to no period and are not compared. ``against`` and
+    ``season`` are as passed to :func:`compare_periods` (``season`` is
+    ``None`` unless ``against`` is ``"season"``).
     """
 
     time_column: str
@@ -79,6 +82,7 @@ class PeriodComparison:
     periods: list[Period]
     missing_time: int = 0
     against: Against = "reference"
+    season: int | None = None
 
     @property
     def compared(self) -> list[Period]:
@@ -210,6 +214,7 @@ def compare_periods(
     freq: str = "D",
     min_rows: int = 100,
     against: Against = "reference",
+    season: int | None = None,
     ignore: Iterable[str] = (),
     keys: Sequence[str] | None = None,
     **kwargs: Any,
@@ -231,14 +236,34 @@ def compare_periods(
     shows in the period where it happens; once the data settles at the new
     level, the following periods are ``ok`` again.
 
+    With ``against="season"`` each compared period is compared with the
+    latest compared period a whole number of ``season`` periods before it
+    (``season=7`` with daily periods: the same weekday a week earlier, or two
+    weeks earlier if that day was a gap), and with ``reference`` when there
+    is none, as in the first season. A pattern that repeats every season is
+    then not flagged; a lasting change is flagged for one season, until the
+    periods it is compared with have changed too.
+
     Raises ``ValueError`` when the time column is missing, does not hold
     timestamps or is one of ``keys``, when the periods would number more than
-    :data:`MAX_PERIODS`, and when no period has ``min_rows`` rows.
+    :data:`MAX_PERIODS`, when no period has ``min_rows`` rows, and when
+    ``season`` is missing with ``against="season"`` (or given without it).
     """
     if min_rows < 1:
         raise ValueError(f"min_rows must be at least 1, got {min_rows}")
-    if against not in ("reference", "previous"):
-        raise ValueError(f"against must be 'reference' or 'previous', got {against!r}")
+    if against not in ("reference", "previous", "season"):
+        raise ValueError(f"against must be 'reference', 'previous' or 'season', got {against!r}")
+    if against == "season":
+        if season is None:
+            raise ValueError(
+                "against='season' needs season, the number of periods in a season "
+                "(7 for days in a week)"
+            )
+        if isinstance(season, bool) or not isinstance(season, (int, np.integer)) or season < 1:
+            raise ValueError(f"season must be a positive integer, got {season!r}")
+        season = int(season)
+    elif season is not None:
+        raise ValueError(f"season is only used with against='season', not {against!r}")
     time_column = str(time_column)
     current = current.rename(columns=str)
     if time_column not in current.columns:
@@ -263,20 +288,25 @@ def compare_periods(
         ignored.append(time_column)
     parts = dict(iter(current.groupby(labels, sort=True)))
     periods = []
-    baseline, baseline_label = reference, None
-    for p in span:
+    # The latest compared period of each phase (position modulo the season);
+    # "previous" is a season of one period.
+    latest: dict[int, tuple[pd.DataFrame, str]] = {}
+    length = {"reference": 0, "previous": 1, "season": season}[against]
+    for i, p in enumerate(span):
         part = parts.get(p)
         n = 0 if part is None else len(part)
         if part is None or n < min_rows:
             periods.append(Period(str(p), p, n, None))
             continue
+        phase = i % length if length else 0
+        baseline, baseline_label = latest.get(phase, (reference, None))
         comparison = compare(baseline, part, ignore=ignored, keys=keys, **kwargs)
         periods.append(Period(str(p), p, n, comparison, baseline_label))
-        if against == "previous":
-            baseline, baseline_label = part, str(p)
+        if length:
+            latest[phase] = (part, str(p))
     if not any(p.comparison is not None for p in periods):
         raise ValueError(
             f"no period of {freq!r} has at least {min_rows} rows; "
             "use a longer period or a lower min_rows"
         )
-    return PeriodComparison(time_column, freq, min_rows, periods, missing_time, against)
+    return PeriodComparison(time_column, freq, min_rows, periods, missing_time, against, season)

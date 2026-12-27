@@ -212,6 +212,130 @@ def test_against_previous_passes_over_gaps_and_short_periods() -> None:
     assert res.periods[3].comparison is None
 
 
+def _weekly(
+    rng: np.random.Generator, days: pd.DatetimeIndex, n: int, step_from: str | None = None
+) -> pd.DataFrame:
+    """Daily rows whose age is 12 years higher on weekends, plus 10 from ``step_from``."""
+    parts = []
+    for day in days:
+        shift = 12.0 if day.day_of_week >= 5 else 0.0
+        if step_from is not None and day >= pd.Timestamp(step_from):
+            shift += 10.0
+        part = _rows(rng, n, shift)
+        part["created_at"] = day + pd.Timedelta(hours=12)
+        parts.append(part)
+    return pd.concat(parts, ignore_index=True)
+
+
+@pytest.fixture(scope="module")
+def weekly() -> tuple[pd.DataFrame, pd.DataFrame]:
+    rng = np.random.default_rng(10)
+    reference = _weekly(rng, pd.date_range("2026-10-05", periods=14, freq="D"), 400)
+    days = pd.date_range("2026-11-02", periods=28, freq="D")  # four weeks from a Monday
+    return reference.drop(columns="created_at"), _weekly(rng, days, 400, step_from="2026-11-18")
+
+
+def test_against_season_does_not_flag_a_weekly_pattern(
+    weekly: tuple[pd.DataFrame, pd.DataFrame],
+) -> None:
+    reference, current = weekly
+    res = compare_periods(
+        reference,
+        current[current["created_at"] < "2026-11-16"],
+        time_column="created_at",
+        against="season",
+        season=7,
+    )
+    assert res.against == "season" and res.season == 7
+    labels = [p.label for p in res.periods]
+    assert [p.baseline for p in res.periods] == [None] * 7 + labels[:7]
+    assert all(p.status is Status.OK for p in res.periods[7:])
+    assert res.n_reference == len(reference)
+
+    # Day to day, every Saturday and Monday breaks from the day before.
+    previous = compare_periods(
+        reference,
+        current[current["created_at"] < "2026-11-16"],
+        time_column="created_at",
+        against="previous",
+    )
+    flagged = [
+        p.period.start_time.day_name() for p in previous.periods[1:] if p.status is not Status.OK
+    ]
+    assert flagged == ["Saturday", "Monday", "Saturday"]
+
+
+def test_against_season_flags_a_step_for_one_season(
+    weekly: tuple[pd.DataFrame, pd.DataFrame],
+) -> None:
+    reference, current = weekly
+    res = compare_periods(reference, current, time_column="created_at", against="season", season=7)
+    statuses = res.column_statuses("age")
+    assert statuses[7:16] == [Status.OK] * 9
+    assert statuses[16:23] == [Status.DRIFT] * 7  # 2026-11-18 to 2026-11-24
+    assert statuses[23:] == [Status.OK] * 5
+    assert res.onset("age") is None and res.latest.status is Status.OK
+
+
+def test_against_season_passes_over_gaps_and_short_periods() -> None:
+    rng = np.random.default_rng(11)
+    reference = _rows(rng, 3_000)
+    current = _daily(rng, pd.date_range("2026-11-01", periods=8, freq="D"), 300)
+    current = current[current["created_at"].dt.day != 4]  # a gap: day 7 has no baseline
+    short = current["created_at"].dt.day == 2
+    current = current[~short | (rng.random(len(current)) < 0.1)]
+    res = compare_periods(reference, current, time_column="created_at", against="season", season=3)
+    assert [(p.label[-2:], p.baseline) for p in res.periods] == [
+        ("01", None),
+        ("02", None),
+        ("03", None),
+        ("04", None),
+        ("05", None),
+        ("06", "2026-11-03"),
+        ("07", "2026-11-01"),
+        ("08", "2026-11-05"),
+    ]
+    assert res.periods[1].comparison is None and res.periods[3].comparison is None
+    assert res.periods[4].comparison is not None
+
+
+def test_season_of_one_period_is_the_previous_period(
+    drifting: tuple[pd.DataFrame, pd.DataFrame],
+) -> None:
+    reference, current = drifting
+    season = compare_periods(
+        reference, current, time_column="created_at", against="season", season=1
+    )
+    previous = compare_periods(reference, current, time_column="created_at", against="previous")
+    assert [p.baseline for p in season.periods] == [p.baseline for p in previous.periods]
+    assert season.statuses().equals(previous.statuses())
+
+
+@pytest.mark.parametrize(
+    ("against", "season", "match"),
+    [
+        ("season", None, "needs season"),
+        ("season", 0, "positive integer"),
+        ("season", 2.5, "positive integer"),
+        ("season", True, "positive integer"),
+        ("previous", 7, "only used with against='season'"),
+        ("reference", 7, "only used with against='season'"),
+    ],
+)
+def test_season_is_checked(against: str, season: object, match: str) -> None:
+    rng = np.random.default_rng(12)
+    reference = _rows(rng, 500)
+    current = _daily(rng, pd.date_range("2026-11-01", periods=2, freq="D"), 150)
+    with pytest.raises(ValueError, match=match):
+        compare_periods(
+            reference,
+            current,
+            time_column="created_at",
+            against=against,
+            season=season,  # type: ignore[arg-type]
+        )
+
+
 def test_input_errors() -> None:
     rng = np.random.default_rng(6)
     reference = _rows(rng, 500)
