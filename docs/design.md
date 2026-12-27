@@ -135,6 +135,14 @@ p-value is reported, but grading (stage 3) uses the statistic.
 **Ties.** The KS null distribution assumes continuous data. With heavy ties
 (integer counts, rounded prices) the reported p-value is conservative.
 
+**Exact p-values.** `ks_2samp` computes the exact p-value for samples up to
+10,000 rows. For two samples of equal size that are nearly identical (a
+period against the previous one, `D` of a few rows' worth) the exact
+computation can fail; SciPy then uses the asymptotic p-value, which is close
+to 1 there, and emits a `RuntimeWarning`. `ks_test` keeps the fallback and
+silences that one warning, which said nothing a user could act on and
+showed up in about one in a hundred daily comparisons of integer columns.
+
 ## 6. Chi-square test of homogeneity (`metrics.chi_square_test`)
 
 The two snapshots are the rows of a `2 x k` table of bin counts, and

@@ -6,6 +6,7 @@ Each metric has a ``*_from_counts`` form that works on aligned counts (see
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -143,7 +144,14 @@ def ks_test(reference: ArrayLike, current: ArrayLike) -> DriftResult:
     x, y = x[~np.isnan(x)], y[~np.isnan(y)]
     if x.size == 0 or y.size == 0:
         raise ValueError("both samples need at least one non-missing value")
-    res = stats.ks_2samp(x, y)
+    with warnings.catch_warnings():
+        # Near-identical samples of equal size (a period against the previous
+        # one) can make SciPy's exact p-value fail; it then uses the asymptotic
+        # one, close to 1 in that case, and warns. The fallback is fine.
+        warnings.filterwarnings(
+            "ignore", "ks_2samp: Exact calculation unsuccessful", RuntimeWarning
+        )
+        res = stats.ks_2samp(x, y)
     return DriftResult(
         metric="ks",
         statistic=float(res.statistic),

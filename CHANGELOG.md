@@ -31,6 +31,13 @@ All notable changes to this project are documented here. The format follows
   season, and the JSON report has a `season` key (null for the other modes,
   added within schema version 1).
 
+### Fixed
+
+- `ks_test` no longer passes on SciPy's "Exact calculation unsuccessful"
+  warning for near-identical samples of equal size, common when periods are
+  compared with each other; the asymptotic p-value SciPy falls back to is
+  kept.
+
 ## [0.4.0] - 2026-12-25
 
 Comparison of a current table period by period.
