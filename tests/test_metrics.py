@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pytest
 from scipy import stats
@@ -138,6 +140,19 @@ def test_ks_same_distribution_and_missing_values() -> None:
     assert res.n_current == 2_000
     assert res.statistic < 0.05
     assert res.p_value is not None and res.p_value > 0.01
+
+
+def test_ks_does_not_warn_when_the_exact_p_value_fails() -> None:
+    # Equal sizes, D = 5 / 400: SciPy's exact p-value fails and it warns
+    # before falling back to the asymptotic one.
+    x = np.repeat([0.0, 1.0, 2.0, 3.0], 100)
+    y = x.copy()
+    y[:5] = 1.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = ks_test(x, y)
+    assert res.statistic == pytest.approx(0.0125)
+    assert res.p_value == pytest.approx(1.0)
 
 
 def test_ks_rejects_categorical_and_empty() -> None:
