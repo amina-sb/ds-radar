@@ -463,6 +463,28 @@ def test_by_period_against_the_previous_period(
     assert "--against needs --by-period" in capsys.readouterr().err
 
 
+def test_by_period_against_the_same_period_a_season_earlier(
+    months: dict[str, Path], capsys: Capture
+) -> None:
+    args = [months["ref"], months["cur"], "--by-period", "signup_at", "--freq", "M"]
+    code, out, _ = _run([*args, "--against", "season", "--season", "1", "-f", "json"], capsys)
+    assert code == 1
+    data = json.loads(out)
+    assert data["against"] == "season" and data["season"] == 1
+    assert [p["baseline"] for p in data["periods"]] == [None, "2026-11"]
+
+    for extra, message in [
+        (["--against", "season"], "--against season and --season N go together"),
+        (["--season", "7"], "--against season and --season N go together"),
+        (["--against", "previous", "--season", "7"], "go together"),
+        (["--against", "season", "--season", "0"], "--season must be at least 1"),
+    ]:
+        with pytest.raises(SystemExit) as e:
+            main([*map(str, args), *extra])
+        assert e.value.code == 2
+        assert message in capsys.readouterr().err
+
+
 def test_by_period_html(months: dict[str, Path], capsys: Capture, tmp_path: Path) -> None:
     out = tmp_path / "r.html"
     args = [months["ref"], months["cur"], "--by-period", "signup_at", "--freq", "M", "-o", out]

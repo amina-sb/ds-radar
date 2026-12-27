@@ -160,9 +160,16 @@ def _parser() -> argparse.ArgumentParser:
     )
     g.add_argument(
         "--against",
-        choices=("reference", "previous"),
-        help="with --by-period: compare each period with the reference snapshot (default) or "
-        "with the previous compared period, which flags sudden changes but not slow trends",
+        choices=("reference", "previous", "season"),
+        help="with --by-period: compare each period with the reference snapshot (default), "
+        "with the previous compared period, which flags sudden changes but not slow trends, "
+        "or with the period one season earlier (--season), which ignores a repeating pattern",
+    )
+    g.add_argument(
+        "--season",
+        type=int,
+        metavar="N",
+        help="with --against season: periods per season, e.g. 7 for days in a week",
     )
 
     g = p.add_argument_group("output")
@@ -254,6 +261,7 @@ def _run(args: argparse.Namespace) -> Comparison | PeriodComparison:
                 freq=args.freq,
                 min_rows=args.min_rows,
                 against=args.against or "reference",
+                season=args.season,
                 **options,
             )
         return compare(reference, current, **options)
@@ -294,6 +302,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--previous cannot be combined with --by-period")
     if args.against is not None and args.by_period is None:
         parser.error("--against needs --by-period")
+    if (args.season is not None) != (args.against == "season"):
+        parser.error("--against season and --season N go together")
+    if args.season is not None and args.season < 1:
+        parser.error(f"--season must be at least 1, got {args.season}")
     fmt = args.format
     if fmt is None:
         suffix = Path(args.output).suffix.lower() if args.output else ""
