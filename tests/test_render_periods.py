@@ -211,3 +211,31 @@ def test_html_escapes_column_names_and_title() -> None:
     )
     assert "<title>a &amp; b</title>" in page and "<code>&lt;b&gt;</code>" in page
     assert_self_contained(page)
+
+
+def test_reports_name_the_season(tables: tuple[pd.DataFrame, pd.DataFrame]) -> None:
+    res = compare_periods(*tables, time_column="created_at", against="season", season=2)
+    lines = periods_to_text(res).splitlines()
+    assert (
+        "each with the compared period a season of 2 periods earlier "
+        "(the reference when there is none)" in lines[1]
+    )
+    md = periods_to_markdown(res)
+    assert "| Period | Rows | Against | Status | Flagged columns |" in md
+    assert "| 2026-11-07 | 300 | 2026-11-01 | drift | `age` |" in md
+    assert "| 2026-11-08 | 300 | 2026-11-06 | ok |  |" in md
+    assert "300 rows, against 2026-11-01</span>" in periods_to_html(res)
+
+    data = periods_to_dict(res)
+    assert data["against"] == "season" and data["season"] == 2
+    assert [p["baseline"] for p in data["periods"]] == [
+        None,
+        None,
+        None,
+        "2026-11-02",
+        None,
+        "2026-11-04",
+        "2026-11-01",
+        "2026-11-06",
+    ]
+    assert periods_to_dict(compare_periods(*tables, time_column="created_at"))["season"] is None

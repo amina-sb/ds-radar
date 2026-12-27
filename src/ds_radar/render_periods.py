@@ -34,6 +34,11 @@ def _rows_line(res: PeriodComparison) -> str:
     )
     if res.against == "previous":
         line += ", each with the previous compared period (the first with the reference)"
+    elif res.against == "season":
+        line += (
+            f", each with the compared period a season of {_plural(res.season or 0, 'period')} "
+            "earlier (the reference when there is none)"
+        )
     if res.missing_time:
         line += f"; {res.missing_time} without a timestamp, left out"
     return line
@@ -144,7 +149,7 @@ def periods_to_markdown(res: PeriodComparison, *, title: str = "ds-radar report"
     else:
         out.append("No column was flagged in any period.")
 
-    previous = res.against == "previous"
+    previous = res.against != "reference"
     against = (" Against |", " --- |") if previous else ("", "")
     out += [
         "",
@@ -320,7 +325,7 @@ def periods_to_html(res: PeriodComparison, *, title: str = "ds-radar report") ->
         _html_grid(res, names, anchors),
         "<h2>Periods</h2>",
     ]
-    previous = res.against == "previous"
+    previous = res.against != "reference"
     out += [_html_period(p, a, previous) for p, a in zip(res.periods, anchors, strict=True)]
     out.append("</main></body></html>")
     return "\n".join(out) + "\n"

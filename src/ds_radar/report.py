@@ -235,6 +235,7 @@ def periods_to_dict(
         "freq": result.freq,
         "min_rows": result.min_rows,
         "against": result.against,
+        "season": result.season,
         "n_reference": result.n_reference,
         "missing_time": result.missing_time,
         "latest": result.latest.label,
