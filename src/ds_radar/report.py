@@ -86,8 +86,8 @@ def _cardinality(c: CardinalityChange, limit: int) -> dict[str, Any]:
     return {
         "n_unique_reference": c.n_unique_reference,
         "n_unique_current": c.n_unique_current,
-        "n_new": len(c.new),
-        "n_vanished": len(c.vanished),
+        "n_new": c.n_new,
+        "n_vanished": c.n_vanished,
         "new": _values(c.new, limit),
         "vanished": _values(c.vanished, limit),
         "new_share": c.new_share,
