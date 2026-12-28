@@ -8,11 +8,13 @@ Status legend: `[x]` done, `[ ]` planned.
 **Released:** 0.1.0 completes the MVP (stages 1-4); 0.2.0 adds the range check
 and the comparison with the previous run's report; 0.3.0 adds integer key
 detection and the multivariate check; 0.4.0 adds the comparison by period;
-0.5.0 compares periods with the previous period or the previous season.
+0.5.0 compares periods with the previous period or the previous season; 0.6.0
+stores bin counts and re-draws stored reports, single and by period.
 
-**Next up:** release 0.6.0 (stored reports re-drawn, single and by period). The release tags cannot be pushed from the scheduled
-runs (the push is refused), so v0.1.0 to v0.5.0 still need to be tagged by
-hand.
+**Next up:** profile a comparison of large tables (10-50 million rows) to
+decide between sampling with a confidence interval and a compiled binning pass
+(Ideas). The release tags cannot be pushed from the scheduled runs (the push
+is refused), so v0.1.0 to v0.6.0 still need to be tagged by hand.
 
 ## Stage 1 - Drift metrics (done)
 
@@ -82,7 +84,7 @@ hand.
 
 ## After 0.4.0
 
-- [ ] Push the release tags (v0.1.0 to v0.5.0) and create their GitHub
+- [ ] Push the release tags (v0.1.0 to v0.6.0) and create their GitHub
       releases; the CHANGELOG compare links point to them
 - [x] Compare each period with the previous one instead of a fixed reference
       (`compare_periods(..., against="previous")`, `--against previous`), for
@@ -107,6 +109,7 @@ hand.
       `--from-report weekly.json`): the same text, Markdown and HTML grid,
       period bounds rebuilt from the start and frequency (docs/design.md
       section 11)
+- [x] Release 0.6.0 (stored bin counts, re-drawn reports)
 
 ## Ideas
 

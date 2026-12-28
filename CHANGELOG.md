@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
+Stored reports: bin counts in the JSON report, and any stored report, single
+or by period, rendered again without the snapshots.
+
 ### Added
 
 - `to_dict` / `to_json` / `periods_to_dict` / `periods_to_json` take
@@ -208,7 +213,8 @@ First release: the MVP (stages 1-4 of the roadmap).
 
 - Parse errors in a snapshot file now name the file.
 
-[Unreleased]: https://github.com/amina-sb/ds-radar/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/amina-sb/ds-radar/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/amina-sb/ds-radar/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/amina-sb/ds-radar/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/amina-sb/ds-radar/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/amina-sb/ds-radar/compare/v0.2.0...v0.3.0
