@@ -22,6 +22,15 @@ All notable changes to this project are documented here. The format follows
   snapshots, with `--previous` and `--fail-on` as usual.
 - `CardinalityChange.n_new` / `n_vanished`: the full counts, also when the
   category lists are truncated (a report read back).
+- `ds_radar.report.periods_from_dict` reads a JSON report by period back
+  into a `PeriodComparison`, and `--from-report` accepts one: the text,
+  Markdown, HTML grid and exit status match the original run's (#7).
+- `read_report(path, periods=True)` also loads a report by period.
+
+### Changed
+
+- `--previous` together with `--from-report` of a report by period is an
+  error, as it is with `--by-period`.
 
 ## [0.5.0] - 2026-12-26
 

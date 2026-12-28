@@ -413,8 +413,16 @@ ds-radar --from-report report.json -o report.html      # later, without the data
 ```
 
 `--previous` and `--fail-on` work with `--from-report` as with snapshots.
+A report by period is read back the same way, and its HTML grid re-drawn:
+
+```bash
+ds-radar train.csv backfill.csv --by-period created_at --freq W --bin-counts -o weekly.json
+ds-radar --from-report weekly.json -o weekly.html
+```
+
 From Python, `ds_radar.report.comparison_from_dict` reads the parsed report
-back into a `Comparison` for any of the renderers.
+back into a `Comparison`, and `periods_from_dict` a report by period into a
+`PeriodComparison`, for any of the renderers.
 
 Settings that belong to a pipeline go in a JSON file passed with `--config`:
 

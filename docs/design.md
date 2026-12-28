@@ -714,8 +714,27 @@ or lost:
 with a stored report expects the grades to change, and they cannot without
 the snapshots. Re-grading a stored report with other thresholds is possible
 for PSI and chi-square from the bin counts, but not for KS, so it is left
-out rather than offered for some checks only. Reports by period are not
-read back yet.
+out rather than offered for some checks only.
+
+A report by period is read back by `report.periods_from_dict`: every period's
+comparison goes through `comparison_from_dict`, with the same losses. The
+period itself is rebuilt from its `start` and the report's `freq`
+(`pd.Period(start, freq)`), not parsed from the label: the start is an ISO
+timestamp, written and parsed the same way for every alias, while the label
+is pandas' display form (`2026-11-02/2026-11-08`, `2026Q4`), which is kept
+for the report and not relied on. The label is then checked against the
+rebuilt period, so a report whose frequency was edited, or that a pandas
+release would label differently, is rejected instead of being drawn under
+labels that no longer match the bounds. The per-column summary of the
+report (`columns`: onset, periods flagged) is derived from the periods and
+is not read. The tests check that text, Markdown, HTML and JSON are
+identical after the round trip with each of the three baselines, and that
+gaps, short periods and rows without a timestamp come back as they were.
+
+`--previous` stays a single-comparison option: it is rejected with a stored
+report by period, as with `--by-period`, because the diff of
+`history.diff_reports` is defined between two comparisons and a period-wise
+diff would need to pair periods first (section 12, "Limitations").
 
 ### Text and Markdown
 
@@ -1173,6 +1192,9 @@ in question (`compare` on that slice) is the place for them.
   window with `compare` does that.
 - A reference without the time column is fine (it is left out of every check),
   but the reference is not sliced: it is one snapshot.
+- A report by period cannot be compared with the previous run's
+  (`--previous`): that diff would first have to pair the periods of two runs
+  whose windows overlap only in part.
 
 ## 13. Known limitations
 

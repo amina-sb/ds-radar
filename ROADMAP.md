@@ -10,7 +10,7 @@ and the comparison with the previous run's report; 0.3.0 adds integer key
 detection and the multivariate check; 0.4.0 adds the comparison by period;
 0.5.0 compares periods with the previous period or the previous season.
 
-**Next up:** read reports by period back, then release 0.6.0. The release tags cannot be pushed from the scheduled
+**Next up:** release 0.6.0 (stored reports re-drawn, single and by period). The release tags cannot be pushed from the scheduled
 runs (the push is refused), so v0.1.0 to v0.5.0 still need to be tagged by
 hand.
 
@@ -103,7 +103,10 @@ hand.
 - [x] Re-draw a stored JSON report (`comparison_from_dict`,
       `--from-report`): identical text, Markdown and HTML with stored bin
       counts (docs/design.md section 11)
-- [ ] Read reports by period back as well (`--from-report weekly.json`)
+- [x] Read reports by period back as well (`periods_from_dict`,
+      `--from-report weekly.json`): the same text, Markdown and HTML grid,
+      period bounds rebuilt from the start and frequency (docs/design.md
+      section 11)
 
 ## Ideas
 

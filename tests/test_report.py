@@ -7,14 +7,17 @@ from synthetic import customers, drifted
 
 from ds_radar import Comparison, compare
 from ds_radar.metrics import chi_square_from_counts, psi_from_counts
-from ds_radar.periods import compare_periods
+from ds_radar.periods import PeriodComparison, compare_periods
 from ds_radar.render import to_html, to_markdown, to_text
+from ds_radar.render_periods import periods_to_html, periods_to_markdown, periods_to_text
 from ds_radar.report import (
     SCHEMA_VERSION,
     _scalar,
     bins_from_dict,
     comparison_from_dict,
+    periods_from_dict,
     periods_to_dict,
+    periods_to_json,
     to_dict,
     to_json,
 )
@@ -286,3 +289,99 @@ def test_read_back_rejects_other_reports() -> None:
     report = to_dict(compare(ref, cur))
     with pytest.raises(ValueError, match="schema_version 99"):
         comparison_from_dict({**report, "schema_version": 99})
+
+
+# ---------------------------------------------------- reading back by period
+
+
+@pytest.fixture(scope="module")
+def weekly_tables() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """A reference month and two current months, drifted in the second, with
+    a week without data, a short week and rows without a timestamp."""
+    rng = np.random.default_rng(7)
+    ref = customers(rng, 2_000, 0, "2026-10-01")
+    cur = pd.concat(
+        [customers(rng, 2_000, 2_000, "2026-11-01"), drifted(rng, 2_000, 4_000, "2026-12-01")],
+        ignore_index=True,
+    )
+    t = cur["signup_at"]
+    gap = (t >= "2026-11-09") & (t < "2026-11-16")
+    short = (t >= "2026-11-16") & (t < "2026-11-23")
+    cur = cur[~gap & ~(short & (rng.random(len(cur)) < 0.9))].reset_index(drop=True)
+    cur.loc[:4, "signup_at"] = pd.NaT
+    return ref, cur
+
+
+def _periods_back(result: PeriodComparison, **kwargs: object) -> PeriodComparison:
+    return periods_from_dict(json.loads(periods_to_json(result, **kwargs)))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "against",
+    [{"against": "reference"}, {"against": "previous"}, {"against": "season", "season": 2}],
+    ids=["reference", "previous", "season"],
+)
+def test_read_back_periods_render_like_the_comparison(
+    weekly_tables: tuple[pd.DataFrame, pd.DataFrame], against: dict[str, object]
+) -> None:
+    ref, cur = weekly_tables
+    res = compare_periods(ref, cur, time_column="signup_at", freq="W", min_rows=50, **against)
+    back = _periods_back(res, bins=True)
+    assert back.status is res.status
+    assert [p.period for p in back.periods] == [p.period for p in res.periods]
+    assert [p.baseline for p in back.periods] == [p.baseline for p in res.periods]
+    assert periods_to_text(back, verbose=True) == periods_to_text(res, verbose=True)
+    assert periods_to_markdown(back) == periods_to_markdown(res)
+    assert periods_to_html(back) == periods_to_html(res)
+    assert periods_to_dict(back, bins=True) == periods_to_dict(res, bins=True)
+
+
+def test_read_back_periods_keep_gaps_and_short_periods(
+    weekly_tables: tuple[pd.DataFrame, pd.DataFrame],
+) -> None:
+    ref, cur = weekly_tables
+    res = compare_periods(ref, cur, time_column="signup_at", freq="W", min_rows=50)
+    back = _periods_back(res)
+    skipped = [(p.label, p.n_rows) for p in back.periods if p.comparison is None]
+    assert skipped == [(p.label, p.n_rows) for p in res.periods if p.comparison is None]
+    assert any(n == 0 for _, n in skipped) and any(n > 0 for _, n in skipped)
+    assert back.missing_time == res.missing_time == 5
+    assert back.n_reference == 2_000
+    onset = back.onset("age")
+    assert onset is not None and onset.label == "2026-11-30/2026-12-06"
+
+
+@pytest.mark.parametrize("freq", ["D", "M", "Q"])
+def test_read_back_periods_of_other_frequencies(
+    weekly_tables: tuple[pd.DataFrame, pd.DataFrame], freq: str
+) -> None:
+    ref, cur = weekly_tables
+    res = compare_periods(ref, cur, time_column="signup_at", freq=freq, min_rows=20)
+    back = _periods_back(res)
+    assert [p.label for p in back.periods] == [p.label for p in res.periods]
+    assert [p.end for p in back.periods] == [p.end for p in res.periods]
+
+
+def test_read_back_periods_rejects_other_reports(
+    weekly_tables: tuple[pd.DataFrame, pd.DataFrame],
+) -> None:
+    ref, cur = weekly_tables
+    with pytest.raises(ValueError, match="single comparison"):
+        periods_from_dict(to_dict(compare(ref, cur)))
+    report = periods_to_dict(compare_periods(ref, cur, time_column="signup_at", freq="W"))
+    with pytest.raises(ValueError, match="schema_version 2"):
+        periods_from_dict({**report, "schema_version": 2})
+    with pytest.raises(ValueError, match="read it with periods_from_dict"):
+        comparison_from_dict(report)
+
+
+def test_read_back_periods_rejects_a_label_that_is_not_its_period(
+    weekly_tables: tuple[pd.DataFrame, pd.DataFrame],
+) -> None:
+    ref, cur = weekly_tables
+    report = periods_to_dict(compare_periods(ref, cur, time_column="signup_at", freq="W"))
+    # a report written by week, with the frequency edited to month
+    with pytest.raises(ValueError, match="which is period '2026-10' of 'M'"):
+        periods_from_dict({**report, "freq": "M"})
+    with pytest.raises(ValueError, match="invalid frequency 'fortnight'"):
+        periods_from_dict({**report, "freq": "fortnight"})
