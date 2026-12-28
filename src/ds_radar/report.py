@@ -14,7 +14,8 @@ With ``bins=True`` each compared column also carries the counts its PSI and
 chi-square test were computed from, so a stored report can be re-drawn or
 checked without the snapshots; :func:`bins_from_dict` reads them back, and
 :func:`comparison_from_dict` reads a whole report back into a
-:class:`~ds_radar.compare.Comparison` that the renderers accept.
+:class:`~ds_radar.compare.Comparison` that the renderers accept, and
+:func:`periods_from_dict` does the same for a report by period.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ from ds_radar.binning import BinnedCounts, ColumnKind
 from ds_radar.compare import ColumnReport, Comparison, Finding, Status, Thresholds
 from ds_radar.metrics import DriftResult
 from ds_radar.multivariate import DomainClassifierResult
-from ds_radar.periods import PeriodComparison
+from ds_radar.periods import Period, PeriodComparison
 from ds_radar.quality import (
     CardinalityChange,
     ConstantChange,
@@ -335,6 +336,15 @@ def _column_from_dict(c: Mapping[str, Any]) -> ColumnReport:
     )
 
 
+def _check_version(report: Mapping[str, Any]) -> None:
+    version = report.get("schema_version")
+    if version != SCHEMA_VERSION:
+        raise ValueError(
+            f"report has schema_version {version!r}; this version of ds-radar reads "
+            f"{SCHEMA_VERSION}"
+        )
+
+
 def comparison_from_dict(report: Mapping[str, Any]) -> Comparison:
     """Read a report in the form of :func:`to_dict` (or its parsed JSON) back.
 
@@ -351,13 +361,10 @@ def comparison_from_dict(report: Mapping[str, Any]) -> Comparison:
     ``schema_version``.
     """
     if report.get("mode") == "periods":
-        raise ValueError("this is a report by period, not of a single comparison")
-    version = report.get("schema_version")
-    if version != SCHEMA_VERSION:
         raise ValueError(
-            f"report has schema_version {version!r}; this version of ds-radar reads "
-            f"{SCHEMA_VERSION}"
+            "this is a report by period, not of a single comparison; read it with periods_from_dict"
         )
+    _check_version(report)
     columns = [_column_from_dict(c) for c in report["columns"]]
     s = report["schema"]
     schema = SchemaDiff(
@@ -462,3 +469,59 @@ def periods_to_dict(
 def periods_to_json(result: PeriodComparison, *, indent: int | None = 2, **kwargs: Any) -> str:
     """:func:`periods_to_dict` serialised with :func:`json.dumps`."""
     return json.dumps(periods_to_dict(result, **kwargs), indent=indent, allow_nan=False)
+
+
+def _period_from_dict(p: Mapping[str, Any], freq: str) -> Period:
+    try:
+        period = pd.Period(p["start"], freq=freq)
+    except (ValueError, TypeError) as e:
+        raise ValueError(f"period {p['label']!r} has an invalid frequency {freq!r}: {e}") from None
+    # the label names the period in the grid, the links and --previous-style
+    # diffs; a report edited by hand or written with another pandas alias
+    # could disagree with it
+    if str(period) != p["label"]:
+        raise ValueError(
+            f"period {p['label']!r} starts at {p['start']}, which is period {str(period)!r} "
+            f"of {freq!r}"
+        )
+    comparison = p["comparison"]
+    return Period(
+        label=p["label"],
+        period=period,
+        n_rows=p["n_rows"],
+        comparison=None if comparison is None else comparison_from_dict(comparison),
+        baseline=p["baseline"],
+    )
+
+
+def periods_from_dict(report: Mapping[str, Any]) -> PeriodComparison:
+    """Read a report in the form of :func:`periods_to_dict` back.
+
+    Each period's comparison is read with :func:`comparison_from_dict` and
+    has the same limits; the periods themselves (label, bounds, row count,
+    baseline) come back exactly. The per-column summary under ``columns``
+    is derived from the periods and is not read.
+
+    Raises :class:`ValueError` for a report of a single comparison, of
+    another ``schema_version``, or with a period whose label is not the
+    period of ``freq`` starting at its ``start``.
+    """
+    if report.get("mode") != "periods":
+        raise ValueError(
+            "this is a report of a single comparison, not by period; read it with "
+            "comparison_from_dict"
+        )
+    _check_version(report)
+    freq = report["freq"]
+    periods = [_period_from_dict(p, freq) for p in report["periods"]]
+    if not any(p.comparison is not None for p in periods):
+        raise ValueError("the report has no compared period")
+    return PeriodComparison(
+        time_column=report["time_column"],
+        freq=freq,
+        min_rows=report["min_rows"],
+        periods=periods,
+        missing_time=report["missing_time"],
+        against=report["against"],
+        season=report["season"],
+    )
