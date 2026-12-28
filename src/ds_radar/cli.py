@@ -14,6 +14,10 @@ worsened findings only, so a known problem stops the pipeline once.
 With ``--by-period COL``, the current snapshot is compared with the reference
 one calendar period of ``COL`` at a time and ``--fail-on`` applies to the worst
 period.
+
+With ``--from-report FILE`` instead of the snapshots, a stored JSON report is
+rendered again (in any format, e.g. HTML from a report written with
+``--bin-counts``) and gated like a fresh comparison.
 """
 
 from __future__ import annotations
@@ -36,7 +40,7 @@ from ds_radar.periods import PeriodComparison, compare_periods
 from ds_radar.readers import align_inferred_dtypes, is_text_format, read_snapshot
 from ds_radar.render import to_html, to_markdown, to_text
 from ds_radar.render_periods import periods_to_html, periods_to_markdown, periods_to_text
-from ds_radar.report import periods_to_json, to_dict, to_json
+from ds_radar.report import comparison_from_dict, periods_to_json, to_dict, to_json
 
 __all__ = ["main"]
 
@@ -76,8 +80,16 @@ def _parser() -> argparse.ArgumentParser:
             "with --fail-on-new), 2 on bad input."
         ),
     )
-    p.add_argument("reference", help="snapshot to compare against, e.g. the training data")
-    p.add_argument("current", help="new snapshot, e.g. today's batch")
+    p.add_argument(
+        "reference", nargs="?", help="snapshot to compare against, e.g. the training data"
+    )
+    p.add_argument("current", nargs="?", help="new snapshot, e.g. today's batch")
+    p.add_argument(
+        "--from-report",
+        metavar="FILE",
+        help="render this JSON report again instead of comparing snapshots; HTML charts need "
+        "a report written with --bin-counts",
+    )
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
 
     p.add_argument(
@@ -225,7 +237,34 @@ def _previous(path: str) -> dict[str, Any] | None:
         raise InputError(f"cannot read {path}: {e.strerror or e}") from None
 
 
+def _stored(path: str) -> Comparison:
+    try:
+        return comparison_from_dict(read_report(path))
+    except OSError as e:
+        raise InputError(f"cannot read {path}: {e.strerror or e}") from None
+    except (KeyError, TypeError) as e:
+        raise InputError(f"{path} is not a complete ds-radar report ({e!r})") from None
+
+
+def _snapshot_options(args: argparse.Namespace) -> list[str]:
+    """Options that only apply when the snapshots are compared."""
+    given = {
+        "--config": args.config,
+        "--ignore": args.ignore,
+        "--keys": args.keys,
+        "--categorical": args.categorical,
+        "--numeric": args.numeric,
+        "--dates": args.dates,
+        "--alpha": args.alpha,
+        "--multivariate": args.multivariate,
+        "--by-period": args.by_period,
+    }
+    return [flag for flag, value in given.items() if value not in (None, False)]
+
+
 def _run(args: argparse.Namespace) -> Comparison | PeriodComparison:
+    if args.from_report is not None:
+        return _stored(args.from_report)
     cfg = _config(args.config)
     flags: dict[str, ColumnKind] = {}
     for c in _names(args.categorical):
@@ -302,6 +341,14 @@ def _render(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.from_report is not None:
+        if args.reference is not None:
+            parser.error("--from-report replaces the two snapshots")
+        unused = _snapshot_options(args)
+        if unused:
+            parser.error(f"{unused[0]} applies to a comparison of snapshots, not --from-report")
+    elif args.current is None:
+        parser.error("give a reference and a current snapshot, or --from-report FILE")
     if args.fail_on_new and args.previous is None:
         parser.error("--fail-on-new needs --previous")
     if args.by_period is not None and args.previous is not None:

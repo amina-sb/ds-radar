@@ -539,3 +539,78 @@ def test_by_period_needs_no_time_column_in_the_reference(
     assert not any(line.startswith("signup_at") for line in out.splitlines())
     assert "was added" not in out
     assert next(line for line in out.splitlines() if line.startswith("age")).split()[1] == ".D"
+
+
+# ------------------------------------------------------------ --from-report
+
+
+@pytest.fixture(scope="module")
+def stored_report(snapshots: dict[str, Path], tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("stored") / "report.json"
+    args = [snapshots["ref"], snapshots["drifted"], "--dates", "signup_at", "--bin-counts"]
+    main([str(a) for a in [*args, "--fail-on", "never", "-o", path]])
+    return path
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown", "html", "json"])
+def test_from_report_renders_like_the_comparison(
+    snapshots: dict[str, Path], stored_report: Path, capsys: Capture, fmt: str
+) -> None:
+    fresh = [snapshots["ref"], snapshots["drifted"], "--dates", "signup_at", "-f", fmt]
+    if fmt == "json":
+        fresh.append("--bin-counts")
+    code, out, _ = _run(fresh, capsys)
+    stored = [
+        "--from-report",
+        stored_report,
+        "-f",
+        fmt,
+        *(["--bin-counts"] if fmt == "json" else []),
+    ]
+    assert _run(stored, capsys) == (code, out, "")
+    assert code == 1
+
+
+def test_from_report_with_previous_and_gate(
+    snapshots: dict[str, Path], stored_report: Path, tmp_path: Path, capsys: Capture
+) -> None:
+    later = tmp_path / "next.json"
+    main([str(snapshots["ref"]), str(snapshots["next"]), "--fail-on", "never", "-o", str(later)])
+    capsys.readouterr()
+    args = ["--from-report", later, "--previous", stored_report]
+    code, out, _ = _run([*args, "--fail-on-new"], capsys)
+    assert code == 1
+    assert "since the previous report (DRIFT): 3 new, " in out
+    assert _run([*args, "--fail-on", "never"], capsys)[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (["ref.csv"], "--from-report replaces the two snapshots"),
+        (["--alpha", "0.05"], "--alpha applies to a comparison of snapshots"),
+        (["--by-period", "signup_at"], "--by-period applies to a comparison of snapshots"),
+    ],
+)
+def test_from_report_rejects_snapshot_options(
+    stored_report: Path, capsys: Capture, extra: list[str], message: str
+) -> None:
+    with pytest.raises(SystemExit) as e:
+        main(["--from-report", str(stored_report), *extra])
+    assert e.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+def test_snapshots_or_a_report_are_required(capsys: Capture) -> None:
+    with pytest.raises(SystemExit) as e:
+        main(["ref.csv"])
+    assert e.value.code == 2
+    assert "give a reference and a current snapshot, or --from-report" in capsys.readouterr().err
+
+
+def test_from_report_of_periods_exits_2(tmp_path: Path, capsys: Capture) -> None:
+    weekly = tmp_path / "weekly.json"
+    weekly.write_text('{"schema_version": 1, "mode": "periods"}', encoding="utf-8")
+    code, out, err = _run(["--from-report", weekly], capsys)
+    assert (code, out) == (2, "")
+    assert "is a report by period" in err
