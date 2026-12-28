@@ -608,9 +608,39 @@ def test_snapshots_or_a_report_are_required(capsys: Capture) -> None:
     assert "give a reference and a current snapshot, or --from-report" in capsys.readouterr().err
 
 
-def test_from_report_of_periods_exits_2(tmp_path: Path, capsys: Capture) -> None:
+@pytest.mark.parametrize("fmt", ["text", "markdown", "html", "json"])
+@pytest.mark.parametrize("against", ["reference", "previous"])
+def test_from_report_by_period_renders_like_the_comparison(
+    months: dict[str, Path], tmp_path: Path, capsys: Capture, fmt: str, against: str
+) -> None:
+    base = [months["ref"], months["cur"], "--by-period", "signup_at", "--freq", "W"]
+    base += ["--against", against]
+    stored = tmp_path / "weekly.json"
+    main([str(a) for a in [*base, "--bin-counts", "--fail-on", "never", "-o", stored]])
+    capsys.readouterr()
+    bins = ["--bin-counts"] if fmt == "json" else []
+    fresh = _run([*base, "-f", fmt, "--fail-on", "warn", *bins], capsys)
+    again = _run(["--from-report", stored, "-f", fmt, "--fail-on", "warn", *bins], capsys)
+    assert again == fresh
+    assert fresh[0] == 1
+
+
+def test_from_report_by_period_rejects_previous(
+    months: dict[str, Path], tmp_path: Path, capsys: Capture
+) -> None:
+    stored, single = tmp_path / "monthly.json", tmp_path / "single.json"
+    args = [months["ref"], months["cur"], "--fail-on", "never"]
+    main([str(a) for a in [*args, "--by-period", "signup_at", "--freq", "M", "-o", stored]])
+    main([str(a) for a in [*args, "-o", single]])
+    capsys.readouterr()
+    code, out, err = _run(["--from-report", stored, "--previous", single], capsys)
+    assert (code, out) == (2, "")
+    assert "--previous cannot be used with" in err and "a report by period" in err
+
+
+def test_from_report_of_an_incomplete_report_exits_2(tmp_path: Path, capsys: Capture) -> None:
     weekly = tmp_path / "weekly.json"
     weekly.write_text('{"schema_version": 1, "mode": "periods"}', encoding="utf-8")
     code, out, err = _run(["--from-report", weekly], capsys)
     assert (code, out) == (2, "")
-    assert "is a report by period" in err
+    assert "is not a ds-radar JSON report" in err

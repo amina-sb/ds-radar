@@ -143,6 +143,19 @@ def test_read_report(tmp_path: Path) -> None:
         read_report(other)
 
 
+def test_read_report_by_period_on_request(tmp_path: Path) -> None:
+    weekly = tmp_path / "weekly.json"
+    report = {"schema_version": 1, "mode": "periods", "columns": [], "periods": []}
+    weekly.write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError, match="is a report by period"):
+        read_report(weekly)
+    assert read_report(weekly, periods=True) == report
+    incomplete = tmp_path / "incomplete.json"
+    incomplete.write_text(json.dumps({"schema_version": 1, "mode": "periods"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="not a ds-radar JSON report"):
+        read_report(incomplete, periods=True)
+
+
 def test_consecutive_batches_end_to_end(tmp_path: Path) -> None:
     # Batch 1 has the problems of synthetic.drifted. In batch 2 the age shift
     # is fixed, the score shift doubles (warn -> drift), and income arrives in

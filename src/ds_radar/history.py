@@ -165,8 +165,11 @@ def diff_reports(previous: Mapping[str, Any], current: Mapping[str, Any]) -> Rep
     return ReportDiff(Status(previous["status"]), Status(current["status"]), changes)
 
 
-def read_report(path: str | Path) -> dict[str, Any]:
+def read_report(path: str | Path, *, periods: bool = False) -> dict[str, Any]:
     """Load a JSON report written by ``ds-radar --format json``.
+
+    A report by period (``--by-period``) is accepted only with
+    ``periods=True``; it cannot be diffed with :func:`diff_reports`.
 
     Raises :class:`ValueError` if the file is not a ds-radar report of a
     schema version this release reads.
@@ -175,9 +178,11 @@ def read_report(path: str | Path) -> dict[str, Any]:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
         raise ValueError(f"{path} is not valid JSON: {e}") from None
-    if isinstance(data, dict) and data.get("mode") == "periods":
+    by_period = isinstance(data, dict) and data.get("mode") == "periods"
+    if by_period and not periods:
         raise ValueError(f"{path} is a report by period, not of a single comparison")
-    if not isinstance(data, dict) or "table_findings" not in data or "columns" not in data:
+    required = ("periods", "columns") if by_period else ("table_findings", "columns")
+    if not isinstance(data, dict) or any(key not in data for key in required):
         raise ValueError(f"{path} is not a ds-radar JSON report")
     _check_version(data, str(path))
     return data

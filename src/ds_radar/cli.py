@@ -15,9 +15,9 @@ With ``--by-period COL``, the current snapshot is compared with the reference
 one calendar period of ``COL`` at a time and ``--fail-on`` applies to the worst
 period.
 
-With ``--from-report FILE`` instead of the snapshots, a stored JSON report is
-rendered again (in any format, e.g. HTML from a report written with
-``--bin-counts``) and gated like a fresh comparison.
+With ``--from-report FILE`` instead of the snapshots, a stored JSON report (of
+one comparison or by period) is rendered again (in any format, e.g. HTML from a
+report written with ``--bin-counts``) and gated like a fresh comparison.
 """
 
 from __future__ import annotations
@@ -40,7 +40,13 @@ from ds_radar.periods import PeriodComparison, compare_periods
 from ds_radar.readers import align_inferred_dtypes, is_text_format, read_snapshot
 from ds_radar.render import to_html, to_markdown, to_text
 from ds_radar.render_periods import periods_to_html, periods_to_markdown, periods_to_text
-from ds_radar.report import comparison_from_dict, periods_to_json, to_dict, to_json
+from ds_radar.report import (
+    comparison_from_dict,
+    periods_from_dict,
+    periods_to_json,
+    to_dict,
+    to_json,
+)
 
 __all__ = ["main"]
 
@@ -87,8 +93,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--from-report",
         metavar="FILE",
-        help="render this JSON report again instead of comparing snapshots; HTML charts need "
-        "a report written with --bin-counts",
+        help="render this JSON report (of one comparison or by period) again instead of "
+        "comparing snapshots; HTML charts need a report written with --bin-counts",
     )
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
 
@@ -237,9 +243,12 @@ def _previous(path: str) -> dict[str, Any] | None:
         raise InputError(f"cannot read {path}: {e.strerror or e}") from None
 
 
-def _stored(path: str) -> Comparison:
+def _stored(path: str) -> Comparison | PeriodComparison:
     try:
-        return comparison_from_dict(read_report(path))
+        report = read_report(path, periods=True)
+        if report.get("mode") == "periods":
+            return periods_from_dict(report)
+        return comparison_from_dict(report)
     except OSError as e:
         raise InputError(f"cannot read {path}: {e.strerror or e}") from None
     except (KeyError, TypeError) as e:
@@ -375,6 +384,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 file=sys.stderr,
             )
         res = _run(args)
+        if isinstance(res, PeriodComparison) and args.previous is not None:
+            raise InputError(
+                f"--previous cannot be used with {args.from_report}, a report by period"
+            )
         diff = None
         if previous is not None and isinstance(res, Comparison):
             diff = diff_reports(previous, to_dict(res))
