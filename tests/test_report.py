@@ -8,10 +8,12 @@ from synthetic import customers, drifted
 from ds_radar import Comparison, compare
 from ds_radar.metrics import chi_square_from_counts, psi_from_counts
 from ds_radar.periods import compare_periods
+from ds_radar.render import to_html, to_markdown, to_text
 from ds_radar.report import (
     SCHEMA_VERSION,
     _scalar,
     bins_from_dict,
+    comparison_from_dict,
     periods_to_dict,
     to_dict,
     to_json,
@@ -217,3 +219,70 @@ def test_period_reports_pass_bins_on() -> None:
         if p["comparison"] is not None
         for c in p["comparison"]["columns"]
     )
+
+
+# ------------------------------------------------------------- reading back
+
+
+def _read_back(comparison: Comparison, **kwargs: object) -> Comparison:
+    return comparison_from_dict(json.loads(to_json(comparison, **kwargs)))  # type: ignore[arg-type]
+
+
+def test_read_back_report_renders_like_the_comparison(drifted_comparison: Comparison) -> None:
+    back = _read_back(drifted_comparison, bins=True)
+    assert back.status is drifted_comparison.status
+    assert back.flagged() == drifted_comparison.flagged()
+    assert to_text(back, verbose=True) == to_text(drifted_comparison, verbose=True)
+    assert to_markdown(back) == to_markdown(drifted_comparison)
+    assert to_html(back) == to_html(drifted_comparison)
+    assert to_dict(back, bins=True) == to_dict(drifted_comparison, bins=True)
+
+
+def test_read_back_without_bins_has_no_charts(drifted_comparison: Comparison) -> None:
+    back = _read_back(drifted_comparison)
+    assert all(c.bins is None for c in back.columns)
+    page = to_html(back)
+    assert 'class="dist"' not in page
+    assert to_markdown(back) == to_markdown(drifted_comparison)
+
+
+def test_read_back_keeps_the_category_counts() -> None:
+    ref = pd.DataFrame({"city": ["a", "b"] * 50})
+    cur = pd.DataFrame({"city": [f"c{i}" for i in range(30)] + ["a"] * 70})
+    back = _read_back(compare(ref, cur), max_values=5)
+    card = back.columns[0].cardinality
+    assert card is not None
+    assert len(card.new) == 5 and card.n_new == 30 and card.n_vanished == 1
+    assert "and 25 more" in to_html(back)
+    assert "and 10 more" in to_html(compare(ref, cur))
+
+
+def test_read_back_range_counts_non_missing_values() -> None:
+    ref = pd.DataFrame({"x": [1.0, 2.0, np.nan, 3.0] * 10})
+    cur = pd.DataFrame({"x": [1.0, 20.0, np.nan, np.nan] * 10})
+    original = compare(ref, cur).columns[0].value_range
+    back = _read_back(compare(ref, cur)).columns[0].value_range
+    assert back == original
+
+
+def test_read_back_multivariate() -> None:
+    pytest.importorskip("sklearn")
+    rng = np.random.default_rng(3)
+    ref = customers(rng, 2_000, 0, "2026-10-01")
+    cur = customers(rng, 2_000, 2_000, "2026-11-01")
+    comparison = compare(ref, cur, multivariate=True)
+    back = _read_back(comparison, bins=True)
+    assert back.multivariate == comparison.multivariate
+    assert to_html(back) == to_html(comparison)
+
+
+def test_read_back_rejects_other_reports() -> None:
+    rng = np.random.default_rng(2)
+    ref = customers(rng, 300, 0, "2026-10-01")
+    cur = customers(rng, 600, 300, "2026-11-01")
+    by_period = periods_to_dict(compare_periods(ref, cur, time_column="signup_at", freq="W"))
+    with pytest.raises(ValueError, match="report by period"):
+        comparison_from_dict(by_period)
+    report = to_dict(compare(ref, cur))
+    with pytest.raises(ValueError, match="schema_version 99"):
+        comparison_from_dict({**report, "schema_version": 99})
