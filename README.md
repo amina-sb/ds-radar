@@ -403,6 +403,19 @@ assert psi_from_counts(bins.reference, bins.current) == col["drift"]["psi"]["sta
 The counts are not capped like the category lists, so a categorical column
 with many values makes the report correspondingly larger.
 
+A stored report can also be rendered again, in any format. With the bin
+counts the HTML page is the same as the one drawn from the snapshots;
+without them it has no charts:
+
+```bash
+ds-radar ref.csv cur.csv --bin-counts -o report.json   # in the pipeline
+ds-radar --from-report report.json -o report.html      # later, without the data
+```
+
+`--previous` and `--fail-on` work with `--from-report` as with snapshots.
+From Python, `ds_radar.report.comparison_from_dict` reads the parsed report
+back into a `Comparison` for any of the renderers.
+
 Settings that belong to a pipeline go in a JSON file passed with `--config`:
 
 ```json
