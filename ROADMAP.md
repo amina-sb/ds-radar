@@ -10,8 +10,7 @@ and the comparison with the previous run's report; 0.3.0 adds integer key
 detection and the multivariate check; 0.4.0 adds the comparison by period;
 0.5.0 compares periods with the previous period or the previous season.
 
-**Next up:** re-draw the HTML report from a stored JSON report, now that it
-can hold the bin counts. The release tags cannot be pushed from the scheduled
+**Next up:** read reports by period back, then release 0.6.0. The release tags cannot be pushed from the scheduled
 runs (the push is refused), so v0.1.0 to v0.5.0 still need to be tagged by
 hand.
 
@@ -101,7 +100,10 @@ hand.
 - [x] Optional bin counts in the JSON report (`bins=True`, `--bin-counts`)
       and `bins_from_dict` to read them back; PSI and chi-square recompute
       exactly from the stored counts (docs/design.md section 11)
-- [ ] Re-draw the HTML report from a stored JSON report
+- [x] Re-draw a stored JSON report (`comparison_from_dict`,
+      `--from-report`): identical text, Markdown and HTML with stored bin
+      counts (docs/design.md section 11)
+- [ ] Read reports by period back as well (`--from-report weekly.json`)
 
 ## Ideas
 

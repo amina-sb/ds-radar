@@ -15,6 +15,13 @@ All notable changes to this project are documented here. The format follows
   back, so a stored report can be re-drawn or its PSI and chi-square checked
   without the snapshots (#6).
 - `--bin-counts` on the command line for the JSON format.
+- `ds_radar.report.comparison_from_dict` reads a JSON report back into a
+  `Comparison`; with stored bin counts it renders the same text, Markdown
+  and HTML as the original.
+- `--from-report FILE` renders a stored report again instead of comparing
+  snapshots, with `--previous` and `--fail-on` as usual.
+- `CardinalityChange.n_new` / `n_vanished`: the full counts, also when the
+  category lists are truncated (a report read back).
 
 ## [0.5.0] - 2026-12-26
 
