@@ -678,6 +678,45 @@ known keys keeps working.
   through the same conversion as the category lists, so a timestamp category
   comes back as its ISO string, not a `Timestamp`.
 
+### Reading a report back
+
+`report.comparison_from_dict` rebuilds a `Comparison` from a report, and
+`--from-report` renders it in any format. Rebuilding the result objects
+rather than writing renderers that read the JSON directly keeps one
+renderer per format: a page drawn from a stored report cannot drift from one
+drawn from the snapshots, and the tests check that the text, Markdown, HTML
+and JSON of a report read back with its bin counts are identical to the
+original's.
+
+The JSON was written for diffing, not for this, so a few things are rebuilt
+or lost:
+
+- *Derived counts.* The range check's row counts are not stored; they are
+  the non-missing counts, `n - missing`, which the column entry has.
+  `schema.common` is not stored either and becomes the compared columns
+  (the renderers do not use it).
+- *Truncated category lists.* Only the first 50 new and vanished categories
+  are stored. `CardinalityChange` got `n_new` / `n_vanished`, which are the
+  list lengths for a fresh comparison and the stored full counts for one
+  read back, and the renderers' "and N more" uses them; with the list
+  length a report read back with 970 new categories would claim 30 more
+  instead of 950.
+- *JSON types.* Non-JSON categories come back as their string form, and an
+  infinite range bound, written as `null`, as `nan` (a bin edge keeps its
+  sign, see above). Values that were `nan` and became `null` come back as
+  `nan`, except p-values, where `null` already means "not a test".
+- *Not stored at all.* KS needs the raw values and the HTML charts need the
+  bins, so a report without `--bin-counts` re-draws without charts.
+
+`--from-report` rejects the options that only shape a comparison
+(`--config`, the column options, `--alpha`, `--multivariate`,
+`--by-period`) instead of ignoring them: a user who passes `--alpha 0.05`
+with a stored report expects the grades to change, and they cannot without
+the snapshots. Re-grading a stored report with other thresholds is possible
+for PSI and chi-square from the bin counts, but not for KS, so it is left
+out rather than offered for some checks only. Reports by period are not
+read back yet.
+
 ### Text and Markdown
 
 All renderers list the columns worst status first and keep the input order within a
