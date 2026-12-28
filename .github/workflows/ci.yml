@@ -61,6 +61,14 @@ jobs:
           # the same data again: known problems only, so the gate passes
           ds-radar "$@" --previous previous.json --fail-on-new --fail-on warn -o since.md
           grep -q "Since the previous report" since.md
+      - name: Re-draw the bundled example from its stored report
+        run: |
+          set -- examples/data/applications_2026-10.csv examples/data/applications_2026-11.csv \
+            --config examples/radar.json --fail-on never
+          ds-radar "$@" -o direct.html
+          ds-radar "$@" --bin-counts -o stored.json
+          ds-radar --from-report stored.json --fail-on never -o redrawn.html
+          cmp direct.html redrawn.html
 
   minimal:
     # the core install must work without the optional extras (pyarrow, scikit-learn)

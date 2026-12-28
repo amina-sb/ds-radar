@@ -244,7 +244,7 @@ def to_markdown(
             out += [f"- **{f.status.value}** {f.message}" for f in _flagged_findings(c.findings)]
             if c.cardinality is not None and c.cardinality.vanished:
                 shown = ", ".join(repr(v) for v in c.cardinality.vanished[:10])
-                more = len(c.cardinality.vanished) - 10
+                more = c.cardinality.n_vanished - min(10, len(c.cardinality.vanished))
                 out.append(
                     f"- vanished categories: {shown}{f' and {more} more' if more > 0 else ''}"
                 )
@@ -452,9 +452,9 @@ def _chart(column: str, bins: BinnedCounts) -> str:
     return legend + "".join(parts) + note + table
 
 
-def _values_line(what: str, values: list[object], limit: int = 20) -> str:
+def _values_line(what: str, values: list[object], total: int, limit: int = 20) -> str:
     shown = ", ".join(f"<code>{_e(repr(v))}</code>" for v in values[:limit])
-    more = len(values) - limit
+    more = total - min(limit, len(values))
     return f"<p>{what}: {shown}{f' and {more} more' if more > 0 else ''}</p>"
 
 
@@ -472,9 +472,13 @@ def _column_section(c: ColumnReport, anchor: str) -> str:
     out.append("</ul>")
     if c.cardinality is not None:
         if c.cardinality.new:
-            out.append(_values_line("new categories", c.cardinality.new))
+            out.append(_values_line("new categories", c.cardinality.new, c.cardinality.n_new))
         if c.cardinality.vanished:
-            out.append(_values_line("vanished categories", c.cardinality.vanished))
+            out.append(
+                _values_line(
+                    "vanished categories", c.cardinality.vanished, c.cardinality.n_vanished
+                )
+            )
     if c.value_range is not None:
         r = c.value_range
         out.append(

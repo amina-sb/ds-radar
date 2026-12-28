@@ -69,6 +69,10 @@ class CardinalityChange:
     ``p_value`` is Fisher's exact test of that share against the reference's
     zero: a small reference can miss a rare category by chance, a large one
     cannot.
+
+    ``n_new`` and ``n_vanished`` count all such categories. They differ from
+    the lengths of the lists only when the lists hold just the first values,
+    as in a report read back from JSON (``new_total`` / ``vanished_total``).
     """
 
     n_unique_reference: int
@@ -77,6 +81,16 @@ class CardinalityChange:
     vanished: list[object]
     new_share: float
     p_value: float
+    new_total: int | None = None
+    vanished_total: int | None = None
+
+    @property
+    def n_new(self) -> int:
+        return len(self.new) if self.new_total is None else self.new_total
+
+    @property
+    def n_vanished(self) -> int:
+        return len(self.vanished) if self.vanished_total is None else self.vanished_total
 
     @property
     def ratio(self) -> float:

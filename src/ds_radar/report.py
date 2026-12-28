@@ -12,7 +12,9 @@ type when they have one and are otherwise written with ``str``.
 
 With ``bins=True`` each compared column also carries the counts its PSI and
 chi-square test were computed from, so a stored report can be re-drawn or
-checked without the snapshots; :func:`bins_from_dict` reads them back.
+checked without the snapshots; :func:`bins_from_dict` reads them back, and
+:func:`comparison_from_dict` reads a whole report back into a
+:class:`~ds_radar.compare.Comparison` that the renderers accept.
 """
 
 from __future__ import annotations
@@ -28,10 +30,18 @@ import numpy as np
 import pandas as pd
 
 from ds_radar.binning import BinnedCounts, ColumnKind
-from ds_radar.compare import ColumnReport, Comparison, Finding, Status
+from ds_radar.compare import ColumnReport, Comparison, Finding, Status, Thresholds
+from ds_radar.metrics import DriftResult
 from ds_radar.multivariate import DomainClassifierResult
 from ds_radar.periods import PeriodComparison
-from ds_radar.quality import CardinalityChange, DuplicateChange, MissingChange, RangeChange
+from ds_radar.quality import (
+    CardinalityChange,
+    ConstantChange,
+    DuplicateChange,
+    MissingChange,
+    RangeChange,
+)
+from ds_radar.schema import DtypeChange, SchemaDiff
 
 SCHEMA_VERSION = 1
 
@@ -86,8 +96,8 @@ def _cardinality(c: CardinalityChange, limit: int) -> dict[str, Any]:
     return {
         "n_unique_reference": c.n_unique_reference,
         "n_unique_current": c.n_unique_current,
-        "n_new": len(c.new),
-        "n_vanished": len(c.vanished),
+        "n_new": c.n_new,
+        "n_vanished": c.n_vanished,
         "new": _values(c.new, limit),
         "vanished": _values(c.vanished, limit),
         "new_share": c.new_share,
@@ -254,6 +264,137 @@ def to_dict(
 def to_json(comparison: Comparison, *, indent: int | None = 2, **kwargs: Any) -> str:
     """:func:`to_dict` serialised with :func:`json.dumps`; ``kwargs`` go to :func:`to_dict`."""
     return json.dumps(to_dict(comparison, **kwargs), indent=indent, allow_nan=False)
+
+
+def _number(value: Any) -> float:
+    return math.nan if value is None else float(value)
+
+
+def _finding_from_dict(f: Mapping[str, Any]) -> Finding:
+    return Finding(f["check"], Status(f["status"]), f["message"], f["value"], f.get("column"))
+
+
+def _drift_from_dict(d: Mapping[str, Any]) -> DriftResult:
+    return DriftResult(**{**d, "statistic": _number(d["statistic"])})
+
+
+def _column_from_dict(c: Mapping[str, Any]) -> ColumnReport:
+    n_ref, n_cur = c["n_reference"], c["n_current"]
+    m = c["missing"]
+    missing = MissingChange(
+        n_ref, n_cur, m["missing_reference"], m["missing_current"], m["p_value"]
+    )
+    k = c["constant"]
+    constant = ConstantChange(
+        k["n_unique_reference"],
+        k["n_unique_current"],
+        k["top_value_reference"],
+        k["top_value_current"],
+        _number(k["top_share_reference"]),
+        _number(k["top_share_current"]),
+    )
+    card = c["cardinality"]
+    cardinality = None
+    if card is not None:
+        cardinality = CardinalityChange(
+            card["n_unique_reference"],
+            card["n_unique_current"],
+            list(card["new"]),
+            list(card["vanished"]),
+            card["new_share"],
+            card["p_value"],
+            new_total=card["n_new"],
+            vanished_total=card["n_vanished"],
+        )
+    r = c["range"]
+    value_range = None
+    if r is not None:
+        # the range check counts the non-missing values of each snapshot
+        value_range = RangeChange(
+            n_reference=n_ref - m["missing_reference"],
+            n_current=n_cur - m["missing_current"],
+            reference_min=_number(r["reference_min"]),
+            reference_max=_number(r["reference_max"]),
+            current_min=_number(r["current_min"]),
+            current_max=_number(r["current_max"]),
+            below=r["below"],
+            above=r["above"],
+            p_value=r["p_value"],
+        )
+    return ColumnReport(
+        column=c["column"],
+        kind=ColumnKind(c["kind"]),
+        findings=[_finding_from_dict(f) for f in c["findings"]],
+        missing=missing,
+        constant=constant,
+        drift={name: _drift_from_dict(d) for name, d in c["drift"].items()},
+        cardinality=cardinality,
+        skipped=c["skipped"],
+        bins=bins_from_dict(c),
+        value_range=value_range,
+    )
+
+
+def comparison_from_dict(report: Mapping[str, Any]) -> Comparison:
+    """Read a report in the form of :func:`to_dict` (or its parsed JSON) back.
+
+    The result renders like the comparison the report was written from: the
+    same text, Markdown and status, and the same HTML when the report holds
+    the bin counts (``bins=True``; without them the HTML has no charts).
+    What JSON cannot hold stays as written: category values without a JSON
+    type come back as strings, and an infinite range bound as ``nan``. Only
+    the first ``max_values`` new and vanished categories are listed, with
+    the full counts in :attr:`~ds_radar.quality.CardinalityChange.n_new` and
+    ``n_vanished``. ``schema.common`` holds the compared columns.
+
+    Raises :class:`ValueError` for a report by period or of another
+    ``schema_version``.
+    """
+    if report.get("mode") == "periods":
+        raise ValueError("this is a report by period, not of a single comparison")
+    version = report.get("schema_version")
+    if version != SCHEMA_VERSION:
+        raise ValueError(
+            f"report has schema_version {version!r}; this version of ds-radar reads "
+            f"{SCHEMA_VERSION}"
+        )
+    columns = [_column_from_dict(c) for c in report["columns"]]
+    s = report["schema"]
+    schema = SchemaDiff(
+        added=list(s["added"]),
+        removed=list(s["removed"]),
+        dtype_changes=[DtypeChange(**d) for d in s["dtype_changes"]],
+        common=[c.column for c in columns],
+    )
+    d = report["duplicates"]
+    duplicates = DuplicateChange(
+        list(d["columns"]),
+        d["n_reference"],
+        d["n_current"],
+        d["duplicates_reference"],
+        d["duplicates_current"],
+        d["p_value"],
+    )
+    mv = report["multivariate"]
+    multivariate = None
+    if mv is not None:
+        multivariate = DomainClassifierResult(
+            auc=mv["auc"],
+            p_value=mv["p_value"],
+            columns=list(mv["columns"]),
+            importance={i["column"]: i["auc_drop"] for i in mv["importance"]},
+            n_train=mv["n_train"],
+            n_test=mv["n_test"],
+        )
+    return Comparison(
+        schema=schema,
+        duplicates=duplicates,
+        columns=columns,
+        table_findings=[_finding_from_dict(f) for f in report["table_findings"]],
+        thresholds=Thresholds(**report["thresholds"]),
+        ignored=list(report["ignored"]),
+        multivariate=multivariate,
+    )
 
 
 def periods_to_dict(
