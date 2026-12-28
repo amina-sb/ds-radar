@@ -69,6 +69,11 @@ jobs:
           ds-radar "$@" --bin-counts -o stored.json
           ds-radar --from-report stored.json --fail-on never -o redrawn.html
           cmp direct.html redrawn.html
+          set -- "$@" --by-period submitted_at --freq W
+          ds-radar "$@" -o weekly.html
+          ds-radar "$@" --bin-counts -o weekly.json
+          ds-radar --from-report weekly.json --fail-on never -o weekly-redrawn.html
+          cmp weekly.html weekly-redrawn.html
 
   minimal:
     # the core install must work without the optional extras (pyarrow, scikit-learn)
