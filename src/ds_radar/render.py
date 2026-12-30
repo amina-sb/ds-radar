@@ -50,6 +50,27 @@ def _flagged_findings(findings: list[Finding]) -> list[Finding]:
     return [f for f in findings if f.status is not Status.OK]
 
 
+def _gating_table_findings(comparison: Comparison) -> list[Finding]:
+    """Flagged table findings, and the weighted verdict even when it is ok:
+    with weights it decides the status, so the report always says why."""
+    return [
+        f
+        for f in comparison.table_findings
+        if f.status is not Status.OK or f.check == "weighted_drift"
+    ]
+
+
+def _weight(comparison: Comparison, c: ColumnReport) -> str:
+    """A column's share of the total weight, the number the grading uses."""
+    total = sum(x.weight or 0.0 for x in comparison.columns)
+    if c.weight is None or total == 0:
+        return "-"
+    if c.weight == 0:
+        return "0"
+    text = f"{c.weight / total:.1%}"
+    return "<0.1%" if text == "0.0%" else text
+
+
 # ------------------------------------------------------- since the previous run
 
 # Listing order of the changes; unchanged findings are only counted, since
@@ -128,7 +149,7 @@ def to_text(
                 for row in changes
             ]
     rows: list[tuple[str, str, str]] = [
-        ("(table)", f.status.value, f.message) for f in _flagged_findings(comparison.table_findings)
+        ("(table)", f.status.value, f.message) for f in _gating_table_findings(comparison)
     ]
     for c in _ordered(comparison):
         if verbose or c.status is not Status.OK:
@@ -215,12 +236,15 @@ def to_markdown(
     if comparison.ignored:
         out.append(f"- ignored: {', '.join(f'`{c}`' for c in comparison.ignored)}")
 
+    weighted = comparison.weighted
     out += [
         "",
         "## Columns",
         "",
-        "| Column | Kind | Status | PSI | KS | Missing | Notes |",
-        "| --- | --- | --- | ---: | ---: | --- | --- |",
+        "| Column | Kind | Status |"
+        + (" Weight |" if weighted else "")
+        + " PSI | KS | Missing | Notes |",
+        "| --- | --- | --- |" + (" ---: |" if weighted else "") + " ---: | ---: | --- | --- |",
     ]
     for c in _ordered(comparison):
         m = c.missing
@@ -229,6 +253,7 @@ def to_markdown(
             f"`{_md(c.column)}`",
             "-" if c.skipped is not None else c.kind.value,
             c.status.value,
+            *([_weight(comparison, c)] if weighted else []),
             _stat(c, "psi"),
             _stat(c, "ks"),
             missing,
@@ -576,17 +601,22 @@ def to_html(
     if comparison.multivariate is not None:
         by_name = {c.column: anchors[id(c)] for c in ordered}
         out.append(_html_importance(comparison, by_name))
+    weighted = comparison.weighted
+    weight_th = '<th class="num">Weight</th>' if weighted else ""
     out += [
         "<h2>Columns</h2>",
         '<div class="scroll"><table><tr><th>Column</th><th>Kind</th><th>Status</th>'
-        '<th class="num">PSI</th><th class="num">KS</th><th>Missing</th><th>Notes</th></tr>',
+        f'{weight_th}<th class="num">PSI</th><th class="num">KS</th><th>Missing</th>'
+        "<th>Notes</th></tr>",
     ]
     for c in ordered:
         m = c.missing
+        weight_td = f'<td class="num">{_weight(comparison, c)}</td>' if weighted else ""
         out.append(
             f'<tr><td><a href="#{anchors[id(c)]}"><code>{_e(c.column)}</code></a></td>'
             f"<td>{'-' if c.skipped is not None else c.kind.value}</td><td>{_pill(c.status)}</td>"
-            f'<td class="num">{_stat(c, "psi")}</td><td class="num">{_stat(c, "ks")}</td>'
+            f'{weight_td}<td class="num">{_stat(c, "psi")}</td>'
+            f'<td class="num">{_stat(c, "ks")}</td>'
             f"<td>{m.rate_reference:.1%} → {m.rate_current:.1%}</td>"
             f"<td>{_e(_table_notes(c))}</td></tr>"
         )
