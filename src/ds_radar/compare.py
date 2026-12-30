@@ -23,6 +23,7 @@ changes in large ones.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from enum import Enum
@@ -240,10 +241,12 @@ class Comparison:
 
 
 def _weighted_share(columns: list[ColumnReport], at_least: Status) -> float:
-    total = sum(c.weight or 0.0 for c in columns)
+    # fsum: the built-in sum of floats is compensated from Python 3.12 on,
+    # so a share would otherwise differ in the last bit between versions
+    total = math.fsum(c.weight or 0.0 for c in columns)
     if total == 0:
         return float("nan")
-    return sum(c.weight or 0.0 for c in columns if c.status.rank >= at_least.rank) / total
+    return math.fsum(c.weight or 0.0 for c in columns if c.status.rank >= at_least.rank) / total
 
 
 def _schema_findings(diff: SchemaDiff) -> list[Finding]:

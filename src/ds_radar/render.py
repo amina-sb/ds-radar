@@ -9,6 +9,7 @@ report, each also opens with what changed since that run.
 from __future__ import annotations
 
 import html
+import math
 from itertools import pairwise
 
 import numpy as np
@@ -62,7 +63,7 @@ def _gating_table_findings(comparison: Comparison) -> list[Finding]:
 
 def _weight(comparison: Comparison, c: ColumnReport) -> str:
     """A column's share of the total weight, the number the grading uses."""
-    total = sum(x.weight or 0.0 for x in comparison.columns)
+    total = math.fsum(x.weight or 0.0 for x in comparison.columns)
     if c.weight is None or total == 0:
         return "-"
     if c.weight == 0:
