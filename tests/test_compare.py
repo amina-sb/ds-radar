@@ -472,3 +472,12 @@ def test_weights_are_validated() -> None:
         Thresholds(weighted_warn=0.3, weighted_drift=0.2)
     with pytest.raises(ValueError, match="weighted_drift <= 1"):
         Thresholds(weighted_drift=1.5)
+
+
+def test_weighted_share_does_not_depend_on_the_summation_order() -> None:
+    # added left to right, 0.3 + 0.4 + 0.2 + 0.1 is 0.9999999999999999, which
+    # made the share 0.30000000000000004 on Python 3.10 and 3.11
+    ref, cur = _shifted_table(np.random.default_rng(29))
+    res = compare(ref, cur, weights={"a": 0.3, "b": 0.4, "c": 0.2, "d": 0.1})
+    assert res.weighted_share() == 0.3
+    assert res.table_findings[-1].value == 0.3
