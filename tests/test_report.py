@@ -385,3 +385,31 @@ def test_read_back_periods_rejects_a_label_that_is_not_its_period(
         periods_from_dict({**report, "freq": "M"})
     with pytest.raises(ValueError, match="invalid frequency 'fortnight'"):
         periods_from_dict({**report, "freq": "fortnight"})
+
+
+def test_read_back_weighted_grading() -> None:
+    rng = np.random.default_rng(4)
+    ref = customers(rng, 2_000, 0, "2026-10-01")
+    cur = drifted(rng, 2_000, 2_000, "2026-11-01").assign(legacy_flag=False)
+    weights = {"age": 0.0, "plan": 0.0, "discount": 0.0, "device": 0.0}
+    comparison = compare(ref, cur, weights=weights)
+    data = to_dict(comparison)
+    assert data["grading"] == "weighted"
+    assert {c["column"]: c["weight"] for c in data["columns"]}["age"] == 0.0
+    back = _read_back(comparison, bins=True)
+    assert back.weighted
+    assert back.status is comparison.status
+    assert back.weighted_share() == comparison.weighted_share()
+    assert to_dict(back, bins=True) == to_dict(comparison, bins=True)
+
+
+def test_reports_without_a_grading_key_read_back_as_worst_of(
+    drifted_comparison: Comparison,
+) -> None:
+    data = to_dict(drifted_comparison)
+    assert data["grading"] == "worst"
+    del data["grading"]
+    for c in data["columns"]:
+        del c["weight"]
+    back = comparison_from_dict(data)
+    assert not back.weighted and back.status is drifted_comparison.status
