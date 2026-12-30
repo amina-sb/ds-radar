@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `benchmarks/large_tables.py`: times `compare` on an event-like table of a
+  few million rows and profiles it with `--profile` (docs/design.md,
+  section 13).
+- `duplicate_change(..., unique_reference=..., unique_current=...)`: columns
+  known to be unique in a snapshot, which then has no duplicate rows and is
+  not hashed.
+- `value_counts` in `ds_radar.binning`, and `bin_categorical_from_counts`,
+  `cardinality_change_from_counts` and `constant_change_from_counts`, which
+  take those counts instead of hashing the column again.
+
+### Changed
+
+- `compare` is 3.1-3.6 times faster on tables of 1-5 million rows: each
+  categorical column is hashed once per snapshot, each numeric column sorted
+  once for the bins, KS test and range check, and the duplicate check skips
+  the row hash when a column is unique. 10 million rows take 28 s.
+- The constant check finds the top value of a numeric column by sorting
+  instead of hashing; when several values tie, the smallest is reported
+  rather than the first to appear.
+
 ### Fixed
 
 - Columns with a pandas `category` dtype were counted by their declared

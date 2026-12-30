@@ -11,9 +11,8 @@ detection and the multivariate check; 0.4.0 adds the comparison by period;
 0.5.0 compares periods with the previous period or the previous season; 0.6.0
 stores bin counts and re-draws stored reports, single and by period.
 
-**Next up:** profile a comparison of large tables (10-50 million rows) to
-decide between sampling with a confidence interval and a compiled binning pass
-(Ideas). The release tags cannot be pushed from the scheduled runs (the push
+**Next up:** release 0.7.0 (faster `compare` on large tables, category-dtype
+fix), then weighting columns by importance (Ideas). The release tags cannot be pushed from the scheduled runs (the push
 is refused), so v0.1.0 to v0.6.0 still need to be tagged by hand.
 
 ## Stage 1 - Drift metrics (done)
@@ -111,8 +110,20 @@ is refused), so v0.1.0 to v0.6.0 still need to be tagged by hand.
       section 11)
 - [x] Release 0.6.0 (stored bin counts, re-drawn reports)
 
+## After 0.6.0
+
+- [x] Count observed values of `category` dtype columns: a collapsed column
+      was not flagged as constant and vanished categories were not listed (#8)
+- [x] Profile `compare` on large tables (`benchmarks/large_tables.py`): hash
+      each column once, sort numeric columns once, skip the duplicate hash
+      when a column is unique; 3.1-3.6x faster at 1-5 million rows, 28 s at
+      10 million. Sampling and a compiled binning pass are not needed for now
+      (docs/design.md section 13)
+
 ## Ideas
 
 - Weight columns by importance instead of worst-of grading
-- Drift on a sample with a confidence interval for very large tables
-- Rust or Go core for the binning pass, only if profiling shows it matters
+- Detect a string identifier from a sample before hashing it whole: it is
+  now about a third of the time `compare` spends on a 2-million-row table
+- Read Parquet snapshots column by column in the CLI, so the two tables need
+  not be in memory at once
