@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Weighted grading: `compare(..., weights=..., default_weight=...)` grades
+  the share of the total column weight on drifted and on flagged columns as
+  a `weighted_drift` table finding (`weighted_warn` / `weighted_drift` in
+  `Thresholds`, 0.1 / 0.25), and the overall status becomes the worst table
+  finding, so a column gates only through its weight (#9).
+- `Comparison.weighted`, `Comparison.weighted_share()` and
+  `ColumnReport.weight`; the JSON report records `grading` and each column's
+  `weight`, and `comparison_from_dict` reads them back.
+- `benchmarks/weighted_grading.py`: gate decisions of worst-of, importance
+  and equal weights on a 20-feature table (docs/design.md, section 9).
+
 ## [0.7.0] - 2026-12-29
 
 `compare` on large tables, 3-4 times faster, and a fix for columns with a
