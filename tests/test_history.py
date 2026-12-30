@@ -86,6 +86,27 @@ def test_identical_reports_have_no_regressions() -> None:
     assert diff.regression_status() is Status.OK
 
 
+def test_weighted_report_regresses_only_through_table_findings() -> None:
+    def weighted(share_status: str, psi_status: str) -> dict[str, Any]:
+        table = [{"check": "weighted_drift", "status": share_status, "message": "share"}]
+        report = _report(table, {"a": [("psi", psi_status)]})
+        return {**report, "grading": "weighted", "status": share_status}
+
+    # a column with little weight starts to drift: listed, but not a regression of the gate
+    diff = diff_reports(weighted("ok", "ok"), weighted("ok", "drift"))
+    assert diff.weighted
+    assert [(c.column, c.check, c.table) for c in diff.regressions] == [("a", "psi", False)]
+    assert diff.regression_status() is Status.OK
+    # enough weight drifts: the weighted finding is new and gates
+    diff = diff_reports(weighted("ok", "ok"), weighted("drift", "drift"))
+    assert diff.regression_status() is Status.DRIFT
+    # the same column regression under worst-of grading gates as before
+    diff = diff_reports(
+        _report(columns={"a": [("psi", "ok")]}), _report(columns={"a": [("psi", "drift")]})
+    )
+    assert not diff.weighted and diff.regression_status() is Status.DRIFT
+
+
 def test_table_findings_are_matched_by_column() -> None:
     def removed(column: str) -> dict[str, Any]:
         return {

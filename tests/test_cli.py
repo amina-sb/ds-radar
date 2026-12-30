@@ -726,3 +726,18 @@ def test_unknown_column_in_the_weights_exits_2(
     weights.write_text('{"agee": 1}', encoding="utf-8")
     code, _, err = _run([*moved_age, "--weights", weights], capsys)
     assert code == 2 and "in neither snapshot" in err
+
+
+def test_fail_on_new_follows_the_weighted_status(
+    moved_age: tuple[Path, Path], tmp_path: Path, capsys: Capture
+) -> None:
+    weights = tmp_path / "w.json"
+    weights.write_text(json.dumps({"age": 0.02, "income": 0.98}), encoding="utf-8")
+    ref, cur = moved_age
+    previous = tmp_path / "previous.json"
+    # the previous run compared the reference with itself: nothing was flagged
+    _run([ref, ref, "--dates", "signup_at", "-o", previous], capsys)
+    args = [ref, cur, "--dates", "signup_at", "--weights", weights, "--default-weight", "0"]
+    code, out, _ = _run([*args, "--previous", previous, "--fail-on-new"], capsys)
+    assert "new" in out and "age" in out  # the drift on age is reported as new
+    assert code == 0
