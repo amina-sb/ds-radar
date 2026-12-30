@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Columns with a pandas `category` dtype were counted by their declared
+  categories: a column that collapsed to one observed value was not flagged
+  as constant, vanished categories were not listed and unused categories got
+  empty bins. Distinct values, the top value, new / vanished categories and
+  categorical bins now count observed values only (#8).
+
 ## [0.6.0] - 2026-12-28
 
 Stored reports: bin counts in the JSON report, and any stored report, single
