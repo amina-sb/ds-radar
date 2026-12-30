@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
+Grading by column weight, for tables whose columns do not matter alike.
+
 ### Added
 
 - Weighted grading: `compare(..., weights=..., default_weight=...)` grades
@@ -275,7 +279,8 @@ First release: the MVP (stages 1-4 of the roadmap).
 
 - Parse errors in a snapshot file now name the file.
 
-[Unreleased]: https://github.com/amina-sb/ds-radar/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/amina-sb/ds-radar/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/amina-sb/ds-radar/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/amina-sb/ds-radar/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/amina-sb/ds-radar/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/amina-sb/ds-radar/compare/v0.4.0...v0.5.0

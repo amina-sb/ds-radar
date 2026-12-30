@@ -10,10 +10,12 @@ and the comparison with the previous run's report; 0.3.0 adds integer key
 detection and the multivariate check; 0.4.0 adds the comparison by period;
 0.5.0 compares periods with the previous period or the previous season; 0.6.0
 stores bin counts and re-draws stored reports, single and by period; 0.7.0
-makes `compare` 3-4 times faster on large tables.
+makes `compare` 3-4 times faster on large tables; 0.8.0 grades by column
+weight.
 
-**Next up:** release 0.8.0 (weighted grading); then the Ideas below. The release tags cannot be pushed from the scheduled runs (the push
-is refused), so v0.1.0 to v0.7.0 still need to be tagged by hand.
+**Next up:** the Ideas below. The release tags cannot be pushed from the
+scheduled runs (the push is refused), so v0.1.0 to v0.8.0 still need to be
+tagged by hand.
 
 ## Stage 1 - Drift metrics (done)
 
@@ -83,7 +85,7 @@ is refused), so v0.1.0 to v0.7.0 still need to be tagged by hand.
 
 ## After 0.4.0
 
-- [ ] Push the release tags (v0.1.0 to v0.7.0) and create their GitHub
+- [ ] Push the release tags (v0.1.0 to v0.8.0) and create their GitHub
       releases; the CHANGELOG compare links point to them
 - [x] Compare each period with the previous one instead of a fixed reference
       (`compare_periods(..., against="previous")`, `--against previous`), for
@@ -132,7 +134,7 @@ is refused), so v0.1.0 to v0.7.0 still need to be tagged by hand.
       `default_weight`, `--weights FILE`, `--default-weight`), a Weight
       column in the Markdown and HTML reports, and `--fail-on-new` that
       follows the weighted status
-- [ ] Release 0.8.0 (weighted grading)
+- [x] Release 0.8.0 (weighted grading)
 
 ## Ideas
 
