@@ -431,7 +431,6 @@ def compare(
     current = current.drop(columns=ignored, errors="ignore")
     diff = schema_diff(reference, current)
     kind_changed = {ch.column for ch in diff.dtype_changes if ch.kind_changed}
-    dups = duplicate_change(reference, current, subset=keys)
     columns = [
         _compare_column(
             c,
@@ -443,6 +442,16 @@ def compare(
         )
         for c in diff.common
     ]
+    # A column with a distinct value in every row (an identifier) makes every
+    # row distinct; the column reports already counted the distinct values.
+    n_ref, n_cur = len(reference), len(current)
+    dups = duplicate_change(
+        reference,
+        current,
+        subset=keys,
+        unique_reference=[c.column for c in columns if c.constant.n_unique_reference == n_ref],
+        unique_current=[c.column for c in columns if c.constant.n_unique_current == n_cur],
+    )
     table = _schema_findings(diff) + [_duplicate_finding(dups, t)]
     mv = None
     if multivariate:

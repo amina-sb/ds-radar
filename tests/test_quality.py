@@ -181,6 +181,25 @@ def test_duplicate_keys_with_subset() -> None:
     assert duplicate_change(ref, cur, subset=["id"]).duplicates_current == 1
 
 
+def test_known_unique_column_skips_hashing_only_when_it_is_compared(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ref = pd.DataFrame({"id": [1, 2, 3], "v": [1.0, 1.0, 2.0]})
+    cur = pd.DataFrame({"id": [4, 5, 6], "v": [1.0, 1.0, 1.0]})
+    hashed: list[int] = []
+    original = pd.DataFrame.duplicated
+
+    def counting(self: pd.DataFrame, *args: object, **kwargs: object) -> pd.Series:
+        hashed.append(len(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(pd.DataFrame, "duplicated", counting)
+    res = duplicate_change(ref, cur, unique_reference=["id"], unique_current=["id"])
+    assert (res.duplicates_reference, res.duplicates_current, hashed) == (0, 0, [])
+    res = duplicate_change(ref, cur, subset=["v"], unique_reference=["id"], unique_current=["id"])
+    assert (res.duplicates_reference, res.duplicates_current, len(hashed)) == (1, 2, 2)
+
+
 def test_missing_values_compare_equal_for_duplicates() -> None:
     df = pd.DataFrame({"a": [np.nan, np.nan], "b": [None, None]})
     assert duplicate_change(df, df).duplicates_reference == 1

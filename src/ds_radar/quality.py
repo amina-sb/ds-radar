@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -327,11 +327,19 @@ class DuplicateChange:
         return self.rate_current - self.rate_reference
 
 
+def _count_duplicates(frame: pd.DataFrame, columns: list[str], unique: Collection[str]) -> int:
+    if not set(columns).isdisjoint(unique):
+        return 0
+    return int(frame.duplicated(subset=columns).sum())
+
+
 def duplicate_change(
     reference: pd.DataFrame,
     current: pd.DataFrame,
     *,
     subset: Sequence[str] | None = None,
+    unique_reference: Collection[str] = (),
+    unique_current: Collection[str] = (),
 ) -> DuplicateChange:
     """Compare the duplicate-row rate of two frames.
 
@@ -339,6 +347,12 @@ def duplicate_change(
     the real problem even when other fields differ). By default all columns
     present in both frames are used, so an added or removed column does not
     make every row unique. Missing values compare equal to each other.
+
+    ``unique_reference`` and ``unique_current`` name columns already known to
+    hold a distinct, non-missing value in every row of that frame. A frame
+    with one of them among the compared columns has no duplicate rows, so its
+    rows are not hashed; on a table with an identifier column that is most
+    of the cost.
     """
     reference = reference.rename(columns=str)
     current = current.rename(columns=str)
@@ -353,8 +367,8 @@ def duplicate_change(
             raise ValueError(f"subset columns not in both snapshots: {missing}")
     if not columns:
         raise ValueError("the snapshots have no columns in common")
-    d_ref = int(reference.duplicated(subset=columns).sum())
-    d_cur = int(current.duplicated(subset=columns).sum())
+    d_ref = _count_duplicates(reference, columns, unique_reference)
+    d_cur = _count_duplicates(current, columns, unique_current)
     return DuplicateChange(
         columns=columns,
         n_reference=len(reference),

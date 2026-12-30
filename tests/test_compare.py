@@ -142,6 +142,18 @@ def test_duplicate_spike_is_a_table_finding() -> None:
     assert dup.value == pytest.approx(100 / 2_100)
 
 
+def test_double_load_is_found_in_a_table_with_an_identifier() -> None:
+    rng = np.random.default_rng(9)
+    ref, cur = _frame(rng, 2_000), _frame(rng, 2_000)
+    ref["event_id"] = [f"ev_{i}" for i in range(2_000)]
+    cur["event_id"] = [f"ev_{i}" for i in range(2_000, 4_000)]
+    res = compare(ref, cur)
+    assert res.duplicates.duplicates_current == 0
+    cur = pd.concat([cur, cur.head(50)], ignore_index=True)
+    res = compare(ref, cur)
+    assert (res.duplicates.duplicates_reference, res.duplicates.duplicates_current) == (0, 50)
+
+
 def test_integer_column_that_gained_missing_values_is_still_compared() -> None:
     ref = pd.DataFrame({"n": np.arange(1_000) % 7})
     cur = pd.DataFrame({"n": np.where(np.arange(1_000) < 950, np.arange(1_000) % 7, np.nan)})
