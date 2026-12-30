@@ -18,6 +18,20 @@ All notable changes to this project are documented here. The format follows
   `weight`, and `comparison_from_dict` reads them back.
 - `benchmarks/weighted_grading.py`: gate decisions of worst-of, importance
   and equal weights on a 20-feature table (docs/design.md, section 9).
+- Weights in the config file (`weight` per column, top-level
+  `default_weight`) and on the command line (`--weights FILE` with a JSON
+  object of column weights, `--default-weight`).
+- A Weight column (each column's share of the total) in the Markdown and
+  HTML reports of a weighted comparison; the text report always lists the
+  `weighted_drift` finding.
+- `FindingChange.table` and `ReportDiff.weighted`.
+
+### Changed
+
+- With a weighted current report, `ReportDiff.regression_status()` and so
+  `--fail-on-new` count only table findings, like the report's own status: a
+  new drift on a column without weight is listed but no longer fails the
+  gate.
 
 ## [0.7.0] - 2026-12-29
 
