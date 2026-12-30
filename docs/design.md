@@ -272,6 +272,13 @@ with a few stragglers and would not trip an exact `n_unique == 1` test. A
 column with no non-missing values counts as constant; the missing-rate check
 reports why.
 
+Distinct values are counted among the values a snapshot holds, not the
+categories a `category` dtype declares (`Series.value_counts` lists unused
+categories with a count of zero, which once hid a collapsed column). For a
+numeric column the count and the most frequent value come from a sorted copy
+(section 13); when several values tie for most frequent, the smallest is
+reported, and for other columns the first to appear.
+
 ### Duplicate rows
 
 A duplicate is a row equal to an earlier row of the same snapshot
@@ -288,6 +295,11 @@ often the more serious fault (two versions of the same order).
 
 The rate change is tested with Fisher's exact test for the same reason as the
 missing rate: the reference usually has zero duplicates.
+
+A column holding a distinct, non-missing value in every row makes every row
+distinct, so `compare` passes the columns its column reports found unique
+(`unique_reference`, `unique_current`) and a snapshot with such a column
+among the compared ones is not hashed at all (section 13).
 
 ## 9. Grading (`compare.py`)
 
@@ -1196,7 +1208,52 @@ in question (`compare` on that slice) is the place for them.
   (`--previous`): that diff would first have to pair the periods of two runs
   whose windows overlap only in part.
 
-## 13. Known limitations
+## 13. Large tables
+
+The roadmap left open whether very large tables need sampling with a
+confidence interval or a compiled binning pass. Profiling `compare` first
+(`benchmarks/large_tables.py`: an event-like table with three float columns,
+a count, two low-cardinality strings, a boolean, a string identifier and a
+timestamp) showed that neither binning nor the metrics were the problem. The
+time went into hashing the same data again and again:
+
+- every column was hashed by `value_counts` for the constant check, which on
+  a column of distinct floats builds a hash table as large as the column
+  (0.64 s per 2 million rows, against 0.03 s to sort it);
+- a categorical column was hashed up to four times per snapshot (constant
+  check, identifier detection, cardinality, bins), about 2 s per pass for a
+  string identifier at 2 million rows;
+- `DataFrame.duplicated` hashed every column of both snapshots again, about
+  half of the total;
+- `scipy.stats.ks_2samp` sorted unsorted input with a stable sort.
+
+`compare` now hashes a categorical column once per snapshot and passes the
+value counts on (`*_from_counts`), sorts a numeric column once and passes
+the sorted copy to the bins, the KS test and the range check (all three are
+invariant to row order), takes a numeric column's distinct count and most
+frequent value from a sort, and skips the row hash of the duplicate check
+when a column is already known to be unique. Every check returns what it did
+before except the tie-break for the top value of a numeric column (section 8).
+
+Measured on the benchmark table, one run per size on a 2-core container,
+reference and current of `N` rows each:
+
+| rows      | before | after  | speed-up |
+|-----------|-------:|-------:|---------:|
+| 1 million | 4.9 s  | 1.6 s  | 3.1x     |
+| 2 million | 13.1 s | 4.1 s  | 3.2x     |
+| 5 million | 39.3 s | 11.0 s | 3.6x     |
+
+At 10 million rows `compare` takes 28 s with a peak resident memory of
+4.8 GB, most of it the two tables themselves. Of what remains (profiled at
+2 million rows), about a third is the one hash of the string identifier,
+needed for its distinct count even though the column is then skipped, a
+quarter the KS tests and a tenth the binning itself. A compiled binning pass would therefore save little, and sampling
+would change results for a speed-up the current code mostly already has;
+neither is planned. A table without any unique column still pays for the
+duplicate hash.
+
+## 14. Known limitations
 
 - The column checks are univariate. A change in the joint distribution with
   stable marginals (two columns that used to be correlated and no longer are)
