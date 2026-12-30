@@ -61,6 +61,13 @@ jobs:
           # the same data again: known problems only, so the gate passes
           ds-radar "$@" --previous previous.json --fail-on-new --fail-on warn -o since.md
           grep -q "Since the previous report" since.md
+      - name: Grade the bundled example by column weight
+        run: |
+          echo '{"credit_score": 0.4, "annual_income": 0.3, "loan_amount": 0.2, "term_months": 0.1}' > weights.json
+          ds-radar examples/data/applications_2026-10.csv examples/data/applications_2026-11.csv \
+            --config examples/radar.json --weights weights.json --default-weight 0 \
+            --fail-on never -f json -o weighted.json
+          python -c "import json; r = json.load(open('weighted.json')); f = r['table_findings'][-1]; assert r['grading'] == 'weighted' and (f['check'], f['status'], f['value']) == ('weighted_drift', 'drift', 0.3)"
       - name: Re-draw the bundled example from its stored report
         run: |
           set -- examples/data/applications_2026-10.csv examples/data/applications_2026-11.csv \
