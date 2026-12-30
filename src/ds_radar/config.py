@@ -36,7 +36,7 @@ from typing import Any
 from ds_radar.binning import ColumnKind
 from ds_radar.compare import Thresholds
 
-__all__ = ["Config", "parse_config", "read_config"]
+__all__ = ["Config", "parse_config", "read_config", "read_weights"]
 
 _TOP_LEVEL = {
     "thresholds",
@@ -155,5 +155,21 @@ def read_config(path: str | Path) -> Config:
         raise ValueError(f"{path}: invalid JSON: {e}") from None
     try:
         return parse_config(data)
+    except ValueError as e:
+        raise ValueError(f"{path}: {e}") from None
+
+
+def read_weights(path: str | Path) -> dict[str, float]:
+    """Read column weights from a JSON object of column name to weight, such as
+    a model's feature importances exported with ``json.dump``."""
+    text = Path(path).read_text(encoding="utf-8")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{path}: invalid JSON: {e}") from None
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: weights must be a JSON object of column name to weight")
+    try:
+        return {str(name): _weight(w, f"weight of {name!r}") for name, w in data.items()}
     except ValueError as e:
         raise ValueError(f"{path}: {e}") from None

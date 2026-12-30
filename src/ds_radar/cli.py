@@ -34,7 +34,7 @@ import pandas as pd
 from ds_radar import __version__
 from ds_radar.binning import ColumnKind
 from ds_radar.compare import Comparison, Status, Thresholds, compare
-from ds_radar.config import Config, read_config
+from ds_radar.config import Config, read_config, read_weights
 from ds_radar.history import ReportDiff, diff_reports, read_report
 from ds_radar.periods import PeriodComparison, compare_periods
 from ds_radar.readers import align_inferred_dtypes, is_text_format, read_snapshot
@@ -136,6 +136,19 @@ def _parser() -> argparse.ArgumentParser:
         help="exit with status 1 when the overall status is at least this (default: %(default)s)",
     )
     g.add_argument(
+        "--weights",
+        metavar="FILE",
+        help="JSON object of column weights (e.g. feature importances): grade on the share "
+        "of the weight that drifted instead of the worst column; merged into the config's",
+    )
+    g.add_argument(
+        "--default-weight",
+        type=float,
+        metavar="W",
+        help="weight of the columns without one, overrides the config; given alone, grades "
+        "with equal weights (default: 1)",
+    )
+    g.add_argument(
         "--multivariate",
         action="store_true",
         help="also test whether a classifier can tell the snapshots apart, which sees changes "
@@ -234,6 +247,13 @@ def _config(path: str | None) -> Config:
         raise InputError(f"cannot read {path}: {e.strerror or e}") from None
 
 
+def _weights(path: str) -> dict[str, float]:
+    try:
+        return read_weights(path)
+    except OSError as e:
+        raise InputError(f"cannot read {path}: {e.strerror or e}") from None
+
+
 def _previous(path: str) -> dict[str, Any] | None:
     try:
         return read_report(path)
@@ -266,6 +286,8 @@ def _snapshot_options(args: argparse.Namespace) -> list[str]:
         "--dates": args.dates,
         "--alpha": args.alpha,
         "--multivariate": args.multivariate,
+        "--weights": args.weights,
+        "--default-weight": args.default_weight,
         "--by-period": args.by_period,
     }
     return [flag for flag, value in given.items() if value not in (None, False)]
@@ -293,6 +315,10 @@ def _run(args: argparse.Namespace) -> Comparison | PeriodComparison:
     thresholds = cfg.thresholds
     if args.alpha is not None:
         thresholds = replace(thresholds, alpha=args.alpha)
+    weights = cfg.weights
+    if args.weights is not None or args.default_weight is not None:
+        weights = {**(weights or {}), **({} if args.weights is None else _weights(args.weights))}
+    default_weight = cfg.default_weight if args.default_weight is None else args.default_weight
 
     reference = _read(args.reference, dates)
     current = _read(args.current, current_dates)
@@ -305,6 +331,8 @@ def _run(args: argparse.Namespace) -> Comparison | PeriodComparison:
         "ignore": ignore,
         "keys": keys,
         "multivariate": args.multivariate or cfg.multivariate,
+        "weights": weights,
+        "default_weight": default_weight,
     }
     try:
         if args.by_period is not None:
