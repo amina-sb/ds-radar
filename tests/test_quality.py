@@ -67,6 +67,16 @@ def test_cardinality_unchanged() -> None:
     assert res.p_value == 1.0
 
 
+def test_cardinality_of_a_category_dtype_counts_observed_values() -> None:
+    dtype = pd.CategoricalDtype(["a", "b", "c"])
+    ref = pd.Series(["a", "b", "c"] * 10, dtype=dtype)
+    cur = pd.Series(["a", "a", "b"] * 10, dtype=dtype)
+    res = cardinality_change(ref, cur)
+    assert (res.n_unique_reference, res.n_unique_current) == (3, 2)
+    assert res.vanished == ["c"]
+    assert res.new == []
+
+
 def test_new_category_against_a_small_reference_is_not_significant() -> None:
     # a 2% category can easily be absent from 20 reference rows (0.98**20 = 0.67)
     res = cardinality_change(["a"] * 20, ["a"] * 98 + ["b"] * 2)
@@ -102,6 +112,16 @@ def test_nearly_constant_column_reports_top_share() -> None:
     assert not res.became_constant
     assert res.top_value_current == 0.0
     assert res.top_share_current > 0.98
+
+
+def test_category_dtype_that_collapsed_to_one_value() -> None:
+    dtype = pd.CategoricalDtype(["a", "b", "c"])
+    res = constant_change(
+        pd.Series(["a", "b", "c"], dtype=dtype), pd.Series(["b"] * 4, dtype=dtype)
+    )
+    assert (res.n_unique_reference, res.n_unique_current) == (3, 1)
+    assert (res.top_value_current, res.top_share_current) == ("b", 1.0)
+    assert res.became_constant
 
 
 def test_all_missing_snapshot_counts_as_constant() -> None:

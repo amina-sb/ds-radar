@@ -10,6 +10,8 @@ import pandas as pd
 from numpy.typing import ArrayLike
 from scipy import special, stats
 
+from ds_radar.binning import value_counts
+
 
 def _rate_p_value(k_ref: int, n_ref: int, k_cur: int, n_cur: int) -> float:
     """Fisher exact p-value for ``k_ref / n_ref`` vs ``k_cur / n_cur``; 1 if neither has events."""
@@ -99,8 +101,8 @@ class CardinalityChange:
 
 def cardinality_change(reference: ArrayLike, current: ArrayLike) -> CardinalityChange:
     """Compare the distinct non-missing values of a (categorical) column."""
-    ref = pd.Series(reference).dropna().value_counts()
-    cur = pd.Series(current).dropna().value_counts()
+    ref = value_counts(reference)
+    cur = value_counts(current)
     if ref.empty or cur.empty:
         raise ValueError("both snapshots need at least one non-missing value")
     new = cur[~cur.index.isin(ref.index)]
@@ -245,7 +247,7 @@ class ConstantChange:
 
 
 def _top(values: ArrayLike) -> tuple[int, object, float]:
-    counts = pd.Series(values).dropna().value_counts()
+    counts = value_counts(values)
     if counts.empty:
         return 0, None, float("nan")
     return len(counts), counts.index[0], float(counts.iloc[0] / counts.sum())

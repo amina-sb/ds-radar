@@ -97,6 +97,16 @@ def test_column_that_became_constant() -> None:
     assert "constant" in [f.check for f in report.findings]
 
 
+def test_category_dtype_column_that_became_constant() -> None:
+    dtype = pd.CategoricalDtype(["a", "b", "c"])
+    ref = pd.DataFrame({"x": pd.Series(["a", "b", "c"] * 100, dtype=dtype)})
+    cur = pd.DataFrame({"x": pd.Series(["a"] * 300, dtype=dtype)})
+    report = compare(ref, cur).column("x")
+    assert "constant" in [f.check for f in report.findings]
+    assert report.cardinality is not None
+    assert report.cardinality.vanished == ["b", "c"]
+
+
 def test_all_missing_column_is_reported_without_drift_metrics() -> None:
     rng = np.random.default_rng(6)
     ref, cur = _frame(rng, 1_000), _frame(rng, 1_000)
