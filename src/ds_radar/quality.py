@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pandas as pd
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
 from scipy import special, stats
 
 from ds_radar.binning import value_counts
@@ -246,11 +247,31 @@ class ConstantChange:
         return self.constant_current and not self.constant_reference
 
 
-def _top(values: ArrayLike) -> tuple[int, object, float]:
-    counts = value_counts(values)
+def _top_of_counts(counts: pd.Series) -> tuple[int, object, float]:
     if counts.empty:
         return 0, None, float("nan")
     return len(counts), counts.index[0], float(counts.iloc[0] / counts.sum())
+
+
+def _top_of_sorted(x: NDArray[Any]) -> tuple[int, object, float]:
+    """Distinct values and the longest run of a sorted array without missing values.
+
+    Sorting a numeric column is an order of magnitude faster than hashing it,
+    and a column of distinct floats is the worst case for a hash table.
+    """
+    if x.size == 0:
+        return 0, None, float("nan")
+    starts = np.flatnonzero(np.r_[True, x[1:] != x[:-1]])
+    runs = np.diff(np.r_[starts, x.size])
+    i = int(np.argmax(runs))
+    return starts.size, x[starts[i]].item(), float(runs[i] / x.size)
+
+
+def _top(values: ArrayLike) -> tuple[int, object, float]:
+    s = pd.Series(values)
+    if pd.api.types.is_numeric_dtype(s.dtype) and not pd.api.types.is_bool_dtype(s.dtype):
+        return _top_of_sorted(np.sort(s.dropna().to_numpy()))
+    return _top_of_counts(value_counts(s))
 
 
 def constant_change(reference: ArrayLike, current: ArrayLike) -> ConstantChange:
@@ -258,7 +279,9 @@ def constant_change(reference: ArrayLike, current: ArrayLike) -> ConstantChange:
 
     Works for any column kind. A feature that used to vary and is now constant
     is usually a pipeline fault (a default filled in upstream, a join that
-    stopped matching) rather than a change in the population.
+    stopped matching) rather than a change in the population. When several
+    values are the most frequent, the top value of a numeric column is the
+    smallest of them and that of any other column the first to appear.
     """
     n_ref, top_ref, share_ref = _top(reference)
     n_cur, top_cur, share_cur = _top(current)

@@ -114,6 +114,24 @@ def test_nearly_constant_column_reports_top_share() -> None:
     assert res.top_share_current > 0.98
 
 
+def test_numeric_top_value_matches_the_value_counts() -> None:
+    rng = np.random.default_rng(3)
+    values = pd.Series(rng.poisson(4.0, 5_000), dtype="Int64")
+    values[rng.random(5_000) < 0.1] = pd.NA
+    counts = values.value_counts()
+    res = constant_change(values, values)
+    assert res.n_unique_reference == len(counts)
+    assert res.top_value_reference == counts.index[0]
+    assert res.top_share_reference == pytest.approx(counts.iloc[0] / counts.sum())
+
+
+def test_numeric_tie_goes_to_the_smallest_value() -> None:
+    res = constant_change([3.0, 1.0, 3.0, 1.0, np.nan, 2.0], [5, 5, 4])
+    assert (res.n_unique_reference, res.top_value_reference) == (3, 1.0)
+    assert res.top_share_reference == pytest.approx(0.4)
+    assert (res.n_unique_current, res.top_value_current) == (2, 5)
+
+
 def test_category_dtype_that_collapsed_to_one_value() -> None:
     dtype = pd.CategoricalDtype(["a", "b", "c"])
     res = constant_change(
