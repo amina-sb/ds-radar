@@ -98,14 +98,27 @@ def bin_numeric(reference: ArrayLike, current: ArrayLike, n_bins: int = 10) -> B
     )
 
 
+def value_counts(values: ArrayLike) -> pd.Series:
+    """Counts of the distinct non-missing values, most frequent first.
+
+    Only values that occur are counted, so the unused categories of a
+    ``category`` dtype are left out (``Series.value_counts`` lists them with a
+    count of zero). Ties keep the order in which the values first appear.
+    """
+    codes, uniques = pd.factorize(pd.Series(values), use_na_sentinel=True)
+    counts = np.bincount(codes[codes >= 0], minlength=len(uniques))
+    order = np.argsort(-counts, kind="stable")
+    return pd.Series(counts[order], index=pd.Index(uniques).take(order), dtype=np.int64)
+
+
 def bin_categorical(reference: ArrayLike, current: ArrayLike) -> BinnedCounts:
     """One bin per category in either sample.
 
     Reference categories come first, most frequent first; categories that only
     appear in the current sample follow in the same order.
     """
-    ref = pd.Series(reference).dropna().value_counts()
-    cur = pd.Series(current).dropna().value_counts()
+    ref = value_counts(reference)
+    cur = value_counts(current)
     if ref.empty:
         raise ValueError("reference has no non-missing values")
     if cur.empty:

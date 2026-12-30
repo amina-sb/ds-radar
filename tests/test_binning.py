@@ -10,6 +10,7 @@ from ds_radar.binning import (
     bin_numeric,
     infer_kind,
     quantile_edges,
+    value_counts,
 )
 
 
@@ -64,6 +65,28 @@ def test_categorical_union_with_unseen_categories() -> None:
     assert b.labels == ["a", "b", "c"]
     np.testing.assert_array_equal(b.reference, [2, 1, 0])
     np.testing.assert_array_equal(b.current, [1, 1, 2])
+
+
+def test_categorical_dtype_bins_only_observed_categories() -> None:
+    dtype = pd.CategoricalDtype(["a", "b", "c", "d"])
+    b = bin_categorical(pd.Series(["a", "b", "a"], dtype=dtype), pd.Series(["b", "c"], dtype=dtype))
+    assert b.labels == ["a", "b", "c"]
+    np.testing.assert_array_equal(b.reference, [2, 1, 0])
+    np.testing.assert_array_equal(b.current, [0, 1, 1])
+
+
+def test_value_counts_most_frequent_first_ties_in_order_of_appearance() -> None:
+    counts = value_counts(["b", None, "c", "a", "c", "a", np.nan])
+    assert counts.index.tolist() == ["c", "a", "b"]
+    assert counts.tolist() == [2, 2, 1]
+    assert value_counts([None, np.nan]).empty
+
+
+def test_value_counts_leave_out_unused_categories() -> None:
+    values = pd.Series(["x", "x", None], dtype=pd.CategoricalDtype(["x", "y"]))
+    counts = value_counts(values)
+    assert counts.index.tolist() == ["x"]
+    assert counts.tolist() == [2]
 
 
 def test_bin_columns_dispatch_and_override() -> None:
