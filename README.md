@@ -163,6 +163,32 @@ constant values; so is an integer key such as an auto-increment `order_id`
 | `kinds` | force `"numeric"` or `"categorical"`, e.g. for integer codes; a column with a set kind is never skipped as an identifier |
 | `ignore` | columns to leave out of every check, including duplicates |
 | `keys` | columns that identify a row, for the duplicate check |
+| `weights`, `default_weight` | grade by column weight instead of the worst column (below) |
+
+By default the overall status is the worst finding, so a drifting column that
+nothing depends on fails a gate like the most important one. With `weights`,
+for example a model's feature importances, a `weighted_drift` table finding
+takes over from the column statuses: `drift` when drifted columns hold a
+quarter of the weight, `warn` when flagged ones hold a tenth
+(`weighted_drift` / `weighted_warn` in `Thresholds`). Schema and duplicate
+findings still gate on their own.
+
+```python
+import numpy as np
+import pandas as pd
+from ds_radar import compare
+
+rng = np.random.default_rng(2)
+features = ["tenure", "spend", "visits", "age", "region_code"]
+ref = pd.DataFrame({c: rng.normal(0, 1, 5_000) for c in features})
+cur = pd.DataFrame({c: rng.normal(0, 1, 5_000) for c in features})
+cur["region_code"] += 1.0  # moved, but the model hardly uses it
+
+importance = {"tenure": 0.45, "spend": 0.3, "visits": 0.15, "age": 0.08, "region_code": 0.02}
+print("worst-of:", compare(ref, cur).status.value)
+res = compare(ref, cur, weights=importance, default_weight=0.0)
+print("weighted:", res.status.value, "-", res.table_findings[-1].message)
+```
 
 Why the defaults are what they are is in [docs/design.md](docs/design.md),
 section 9.

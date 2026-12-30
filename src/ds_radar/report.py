@@ -215,6 +215,7 @@ def _column(c: ColumnReport, limit: int, bins: bool) -> dict[str, Any]:
         "cardinality": None if c.cardinality is None else _cardinality(c.cardinality, limit),
         "range": None if c.value_range is None else _range(c.value_range),
         "bins": _bins(c.bins) if bins and c.bins is not None else None,
+        "weight": c.weight,
     }
 
 
@@ -242,6 +243,7 @@ def to_dict(
         "schema_version": SCHEMA_VERSION,
         "ds_radar_version": __version__,
         "status": comparison.status.value,
+        "grading": "weighted" if comparison.weighted else "worst",
         "summary": {
             "columns_compared": len(comparison.columns),
             "columns_skipped": sum(c.skipped is not None for c in comparison.columns),
@@ -333,6 +335,7 @@ def _column_from_dict(c: Mapping[str, Any]) -> ColumnReport:
         skipped=c["skipped"],
         bins=bins_from_dict(c),
         value_range=value_range,
+        weight=c.get("weight"),
     )
 
 
@@ -401,6 +404,7 @@ def comparison_from_dict(report: Mapping[str, Any]) -> Comparison:
         thresholds=Thresholds(**report["thresholds"]),
         ignored=list(report["ignored"]),
         multivariate=multivariate,
+        weighted=report.get("grading") == "weighted",
     )
 
 

@@ -367,3 +367,108 @@ def test_categorical_columns_have_no_range_check() -> None:
     c = compare(_frame(rng, 500), _frame(rng, 500)).column("plan")
     assert c.value_range is None
     assert "out_of_range" not in {f.check for f in c.findings}
+
+
+# ------------------------------------------------------------- weighted grading
+
+
+def _shifted_table(rng: np.random.Generator, n: int = 3_000) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Four independent columns; only ``a`` moves (1 sd), ``b`` moves a little."""
+    ref = pd.DataFrame({c: rng.normal(0, 1, n) for c in "abcd"})
+    cur = pd.DataFrame({c: rng.normal(0, 1, n) for c in "abcd"})
+    cur["a"] += 1.0
+    cur["b"] += 0.4
+    return ref, cur
+
+
+def test_without_weights_the_grading_is_worst_of() -> None:
+    ref, cur = _shifted_table(np.random.default_rng(20))
+    res = compare(ref, cur)
+    assert not res.weighted
+    assert all(c.weight is None for c in res.columns)
+    assert "weighted_drift" not in [f.check for f in res.table_findings]
+    assert np.isnan(res.weighted_share())
+    assert res.status is Status.DRIFT
+
+
+def test_drifting_column_without_weight_does_not_gate() -> None:
+    ref, cur = _shifted_table(np.random.default_rng(21))
+    res = compare(ref, cur, weights={"a": 0.0, "b": 0.0})
+    assert res.weighted
+    assert res.column("a").status is Status.DRIFT  # still reported
+    assert res.weighted_share() == 0.0
+    assert res.status is Status.OK
+
+
+def test_drifting_column_with_most_of_the_weight_gates() -> None:
+    ref, cur = _shifted_table(np.random.default_rng(22))
+    res = compare(ref, cur, weights={"a": 0.6, "b": 0.0, "c": 0.2, "d": 0.2})
+    finding = res.table_findings[-1]
+    assert finding.check == "weighted_drift"
+    assert finding.value == pytest.approx(0.6)
+    assert finding.status is Status.DRIFT
+    assert res.status is Status.DRIFT
+
+
+def test_flagged_share_grades_warn() -> None:
+    ref, cur = _shifted_table(np.random.default_rng(23))
+    assert compare(ref, cur).column("b").status is Status.WARN
+    # b is flagged but not drifted: 0.3 of the weight flagged, none drifted
+    res = compare(ref, cur, weights={"a": 0.0, "b": 0.3, "c": 0.35, "d": 0.35})
+    assert res.weighted_share(Status.DRIFT) == 0.0
+    assert res.weighted_share(Status.WARN) == pytest.approx(0.3)
+    assert res.status is Status.WARN
+    # a small drifted share below weighted_drift is a warning too
+    res = compare(ref, cur, weights={"a": 0.15, "b": 0.0, "c": 0.45, "d": 0.4})
+    assert res.weighted_share() == pytest.approx(0.15)
+    assert res.status is Status.WARN
+
+
+def test_empty_weights_grade_the_share_of_drifted_columns() -> None:
+    ref, cur = _shifted_table(np.random.default_rng(24))
+    res = compare(ref, cur, weights={})
+    assert [c.weight for c in res.columns] == [1.0] * 4
+    assert res.weighted_share() == pytest.approx(0.25)
+    assert res.status is Status.DRIFT
+    loose = compare(ref, cur, weights={}, thresholds=Thresholds(weighted_drift=0.5))
+    assert loose.status is Status.WARN
+
+
+def test_default_weight_zero_counts_only_named_columns() -> None:
+    ref, cur = _shifted_table(np.random.default_rng(25))
+    res = compare(ref, cur, weights={"c": 1.0}, default_weight=0.0)
+    assert {c.column: c.weight for c in res.columns} == {"a": 0.0, "b": 0.0, "c": 1.0, "d": 0.0}
+    assert res.status is Status.OK
+
+
+def test_all_zero_weights_leave_only_the_table_findings() -> None:
+    ref, cur = _shifted_table(np.random.default_rng(26))
+    res = compare(ref, cur, weights={}, default_weight=0.0)
+    finding = res.table_findings[-1]
+    assert finding.status is Status.OK and finding.value is None
+    assert "no compared column" in finding.message
+    assert np.isnan(res.weighted_share())
+
+
+def test_schema_findings_still_gate_a_weighted_comparison() -> None:
+    ref, cur = _shifted_table(np.random.default_rng(27))
+    res = compare(ref, cur.drop(columns="d"), weights={"d": 5.0}, default_weight=0.0)
+    assert {f.check: f.status for f in res.table_findings}["removed_column"] is Status.DRIFT
+    assert np.isnan(res.weighted_share())  # no compared column has weight
+    assert res.status is Status.DRIFT
+
+
+def test_weights_are_validated() -> None:
+    ref, cur = _shifted_table(np.random.default_rng(28), n=200)
+    with pytest.raises(ValueError, match="in neither snapshot"):
+        compare(ref, cur, weights={"e": 1.0})
+    with pytest.raises(ValueError, match=r"\['a', 'b'\]"):
+        compare(ref, cur, weights={"a": -1.0, "b": float("nan")})
+    with pytest.raises(ValueError, match="default_weight"):
+        compare(ref, cur, weights={}, default_weight=float("inf"))
+    with pytest.raises(ValueError, match="ignored column"):
+        compare(ref, cur, weights={"a": 1.0}, ignore=["a"])
+    with pytest.raises(ValueError, match="weighted_warn"):
+        Thresholds(weighted_warn=0.3, weighted_drift=0.2)
+    with pytest.raises(ValueError, match="weighted_drift <= 1"):
+        Thresholds(weighted_drift=1.5)

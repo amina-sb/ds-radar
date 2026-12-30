@@ -12,8 +12,8 @@ detection and the multivariate check; 0.4.0 adds the comparison by period;
 stores bin counts and re-draws stored reports, single and by period; 0.7.0
 makes `compare` 3-4 times faster on large tables.
 
-**Next up:** weighting columns by importance instead of worst-of grading
-(Ideas). The release tags cannot be pushed from the scheduled runs (the push
+**Next up:** weights in the config file, the command line and the rendered
+reports. The release tags cannot be pushed from the scheduled runs (the push
 is refused), so v0.1.0 to v0.7.0 still need to be tagged by hand.
 
 ## Stage 1 - Drift metrics (done)
@@ -122,9 +122,19 @@ is refused), so v0.1.0 to v0.7.0 still need to be tagged by hand.
       (docs/design.md section 13)
 - [x] Release 0.7.0 (faster `compare`, category-dtype fix)
 
+## After 0.7.0
+
+- [x] Weighted grading instead of worst-of (`weights=`, `default_weight=`):
+      a `weighted_drift` table finding on the share of the column weight
+      that drifted or is flagged; on 200-row snapshots with nothing changed
+      the gate fails in 2.5% of runs instead of 19% (#9, docs/design.md
+      section 9)
+- [ ] Weights in the config file and on the command line, a weight column in
+      the text, Markdown and HTML reports, and `--fail-on-new` that follows
+      the weighted status
+
 ## Ideas
 
-- Weight columns by importance instead of worst-of grading
 - Detect a string identifier from a sample before hashing it whole: it is
   now about a third of the time `compare` spends on a 2-million-row table
 - Read Parquet snapshots column by column in the CLI, so only one column of

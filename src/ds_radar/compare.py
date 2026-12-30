@@ -6,6 +6,11 @@ each column the snapshots share, the drift metrics and quality checks of
 :class:`Finding` graded ``ok``, ``warn`` or ``drift``; a column's status is its
 worst finding and the comparison's status is the worst overall.
 
+With ``weights`` the comparison is graded on importance instead: a
+``weighted_drift`` table finding grades the share of the total column weight
+that sits on drifted (or flagged) columns, and the comparison's status is the
+worst table finding, so a column gates only through its weight.
+
 With ``multivariate=True`` it also runs the classifier two-sample test of
 :mod:`ds_radar.multivariate` on the compared columns, a table finding that
 sees changes in how columns relate to each other.
@@ -84,6 +89,9 @@ class Thresholds:
     category is to a categorical column. The AUC levels apply to the held-out
     AUC of the multivariate check; at 5,000 rows per snapshot the classifier
     reaches them on about the location shifts that PSI grades at 0.1 / 0.25.
+    The weighted levels apply only when :func:`compare` is given weights: warn
+    when columns graded ``warn`` or worse hold ``weighted_warn`` of the total
+    weight, drift when columns graded ``drift`` hold ``weighted_drift`` of it.
     """
 
     psi_warn: float = 0.1
@@ -100,6 +108,8 @@ class Thresholds:
     duplicate_drift: float = 0.01
     auc_warn: float = 0.55
     auc_drift: float = 0.60
+    weighted_warn: float = 0.1
+    weighted_drift: float = 0.25
     alpha: float = 0.01
     n_bins: int = 10
 
@@ -111,6 +121,7 @@ class Thresholds:
             ("new_share", self.new_share_warn, self.new_share_drift),
             ("out_of_range", self.out_of_range_warn, self.out_of_range_drift),
             ("duplicate", self.duplicate_warn, self.duplicate_drift),
+            ("weighted", self.weighted_warn, self.weighted_drift),
         ]
         for name, warn, drift in pairs:
             if not 0 <= warn <= drift:
@@ -119,6 +130,8 @@ class Thresholds:
             raise ValueError(
                 f"need 0.5 <= auc_warn <= auc_drift <= 1, got {self.auc_warn}, {self.auc_drift}"
             )
+        if self.weighted_drift > 1:
+            raise ValueError(f"need weighted_drift <= 1, got {self.weighted_drift}")
         if not 0 < self.alpha < 1:
             raise ValueError("alpha must be in (0, 1)")
 
@@ -163,7 +176,8 @@ class ColumnReport:
     was skipped; ``skipped`` then says why distribution checks were not run.
     ``bins`` holds the counts PSI and the chi-square test were computed from,
     under the same conditions as ``drift``. Numeric columns have
-    ``value_range`` and categorical ones ``cardinality``.
+    ``value_range`` and categorical ones ``cardinality``. ``weight`` is the
+    column's weight when the comparison was graded with weights, else ``None``.
     """
 
     column: str
@@ -176,6 +190,7 @@ class ColumnReport:
     skipped: str | None = None
     bins: BinnedCounts | None = None
     value_range: RangeChange | None = None
+    weight: float | None = None
 
     @property
     def status(self) -> Status:
@@ -185,7 +200,12 @@ class ColumnReport:
 @dataclass(frozen=True)
 class Comparison:
     """Result of :func:`compare`. ``multivariate`` holds the classifier test
-    when it was requested and could run, else ``None``."""
+    when it was requested and could run, else ``None``.
+
+    ``weighted`` is true when the columns were graded by weight: the status
+    is then the worst table finding (which includes ``weighted_drift``)
+    instead of the worst of every finding.
+    """
 
     schema: SchemaDiff
     duplicates: DuplicateChange
@@ -194,10 +214,19 @@ class Comparison:
     thresholds: Thresholds
     ignored: list[str] = field(default_factory=list)
     multivariate: DomainClassifierResult | None = None
+    weighted: bool = False
 
     @property
     def status(self) -> Status:
-        return worst([f.status for f in self.table_findings] + [c.status for c in self.columns])
+        table = [f.status for f in self.table_findings]
+        if self.weighted:
+            return worst(table)
+        return worst(table + [c.status for c in self.columns])
+
+    def weighted_share(self, at_least: Status = Status.DRIFT) -> float:
+        """Share of the total column weight on columns graded ``at_least`` or
+        worse; ``nan`` without weights or when every weight is zero."""
+        return _weighted_share(self.columns, at_least) if self.weighted else float("nan")
 
     def column(self, name: str) -> ColumnReport:
         for c in self.columns:
@@ -208,6 +237,13 @@ class Comparison:
     def flagged(self, at_least: Status = Status.WARN) -> list[str]:
         """Names of the columns whose status is ``at_least`` or worse."""
         return [c.column for c in self.columns if c.status.rank >= at_least.rank]
+
+
+def _weighted_share(columns: list[ColumnReport], at_least: Status) -> float:
+    total = sum(c.weight or 0.0 for c in columns)
+    if total == 0:
+        return float("nan")
+    return sum(c.weight or 0.0 for c in columns if c.status.rank >= at_least.rank) / total
 
 
 def _schema_findings(diff: SchemaDiff) -> list[Finding]:
@@ -282,6 +318,29 @@ def _multivariate(
     if status is not Status.OK and named:
         msg += "; separated most by " + ", ".join(repr(c) for c in named)
     return Finding("multivariate", status, msg, res.auc), res
+
+
+def _weighted_finding(columns: list[ColumnReport], t: Thresholds) -> Finding:
+    drifted = _weighted_share(columns, Status.DRIFT)
+    if np.isnan(drifted):
+        return Finding("weighted_drift", Status.OK, "no compared column has a positive weight")
+    flagged = _weighted_share(columns, Status.WARN)
+    if drifted >= t.weighted_drift:
+        status = Status.DRIFT
+    elif flagged >= t.weighted_warn:
+        status = Status.WARN
+    else:
+        status = Status.OK
+    msg = f"{_share(drifted)} of the column weight drifted, {_share(flagged)} flagged"
+    return Finding("weighted_drift", status, msg, drifted)
+
+
+def _check_weights(weights: Mapping[str, float], default: float) -> None:
+    if not (np.isfinite(default) and default >= 0):
+        raise ValueError(f"default_weight must be finite and non-negative, got {default}")
+    bad = sorted(c for c, w in weights.items() if not (np.isfinite(w) and w >= 0))
+    if bad:
+        raise ValueError(f"weights must be finite and non-negative, not for column(s) {bad}")
 
 
 def _sorted_values(values: pd.Series) -> NDArray[np.float64]:
@@ -395,6 +454,8 @@ def compare(
     keys: Sequence[str] | None = None,
     multivariate: bool = False,
     seed: int = 0,
+    weights: Mapping[str, float] | None = None,
+    default_weight: float = 1.0,
 ) -> Comparison:
     """Compare a reference and a current snapshot of the same table.
 
@@ -411,6 +472,14 @@ def compare(
     ``multivariate`` adds the classifier two-sample test on the columns whose
     distributions were compared (needs scikit-learn), graded on its held-out
     AUC with ``auc_warn`` / ``auc_drift``; ``seed`` makes it reproducible.
+
+    ``weights`` switches from worst-of grading to grading by importance (for
+    example a model's feature importances). Columns not named get
+    ``default_weight``, so ``weights={}`` grades on the plain share of drifted
+    columns and ``default_weight=0`` lets only the named columns count. The
+    ``weighted_drift`` table finding is graded with ``weighted_warn`` /
+    ``weighted_drift`` and replaces the column statuses in the overall one;
+    schema, duplicate and multivariate findings still count on their own.
     """
     t = Thresholds() if thresholds is None else thresholds
     reference = reference.rename(columns=str)
@@ -419,9 +488,15 @@ def compare(
     ignored = [str(c) for c in ignore]
     overrides = {str(c): o for c, o in (overrides or {}).items()}
     forced = {str(c): ColumnKind(k) for c, k in (kinds or {}).items()}
+    named_weights = None if weights is None else {str(c): w for c, w in weights.items()}
     _check_names(ignored, available, "ignore")
     _check_names(overrides, available, "overrides")
     _check_names(forced, available, "kinds")
+    if named_weights is not None:
+        _check_names(named_weights, available, "weights")
+        if set(named_weights) & set(ignored):
+            raise ValueError("an ignored column cannot have a weight")
+        _check_weights(named_weights, default_weight)
     if keys is not None:
         _check_names([str(k) for k in keys], available, "keys")
         if set(map(str, keys)) & set(ignored):
@@ -442,6 +517,10 @@ def compare(
         )
         for c in diff.common
     ]
+    if named_weights is not None:
+        columns = [
+            replace(c, weight=float(named_weights.get(c.column, default_weight))) for c in columns
+        ]
     # A column with a distinct value in every row (an identifier) makes every
     # row distinct; the column reports already counted the distinct values.
     n_ref, n_cur = len(reference), len(current)
@@ -457,4 +536,7 @@ def compare(
     if multivariate:
         finding, mv = _multivariate(reference, current, columns, forced, t, seed)
         table.append(finding)
-    return Comparison(diff, dups, columns, table, t, ignored, mv)
+    weighted = named_weights is not None
+    if weighted:
+        table.append(_weighted_finding(columns, t))
+    return Comparison(diff, dups, columns, table, t, ignored, mv, weighted=weighted)
