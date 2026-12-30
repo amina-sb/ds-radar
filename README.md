@@ -456,7 +456,7 @@ Settings that belong to a pipeline go in a JSON file passed with `--config`:
 {
   "thresholds": {"alpha": 0.001},
   "columns": {
-    "age": {"psi_warn": 0.2, "psi_drift": 0.5},
+    "age": {"psi_warn": 0.2, "psi_drift": 0.5, "weight": 3},
     "zip_code": {"kind": "categorical"},
     "comment": {"ignore": true}
   },
@@ -466,8 +466,20 @@ Settings that belong to a pipeline go in a JSON file passed with `--config`:
 }
 ```
 
-Command-line `--ignore`, `--dates`, `--categorical` and `--numeric` add to the
-file; `--keys` and `--alpha` replace it. From Python, the same reports come
+A `weight` on any column, or a top-level `default_weight`, grades by column
+weight (see [Compare two snapshots](#compare-two-snapshots)). On the command
+line, `--weights importance.json` takes a JSON object of column weights, such
+as a model's feature importances, and `--default-weight 0` lets only those
+columns count:
+
+```bash
+ds-radar train.csv today.csv --weights importance.json --default-weight 0
+```
+
+Command-line `--ignore`, `--dates`, `--categorical`, `--numeric` and
+`--weights` add to the file; `--keys`, `--alpha` and `--default-weight`
+replace it. With weights, `--fail-on-new` also gates on the table findings
+only, so a new drift on a column without weight is listed but does not fail. From Python, the same reports come
 from `ds_radar.render.to_text` / `to_markdown` / `to_html` and
 `ds_radar.report.to_json`; for a comparison by period, from
 `ds_radar.render_periods.periods_to_text` / `periods_to_markdown` /
