@@ -9,11 +9,12 @@ Status legend: `[x]` done, `[ ]` planned.
 and the comparison with the previous run's report; 0.3.0 adds integer key
 detection and the multivariate check; 0.4.0 adds the comparison by period;
 0.5.0 compares periods with the previous period or the previous season; 0.6.0
-stores bin counts and re-draws stored reports, single and by period.
+stores bin counts and re-draws stored reports, single and by period; 0.7.0
+makes `compare` 3-4 times faster on large tables.
 
-**Next up:** release 0.7.0 (faster `compare` on large tables, category-dtype
-fix), then weighting columns by importance (Ideas). The release tags cannot be pushed from the scheduled runs (the push
-is refused), so v0.1.0 to v0.6.0 still need to be tagged by hand.
+**Next up:** weighting columns by importance instead of worst-of grading
+(Ideas). The release tags cannot be pushed from the scheduled runs (the push
+is refused), so v0.1.0 to v0.7.0 still need to be tagged by hand.
 
 ## Stage 1 - Drift metrics (done)
 
@@ -83,7 +84,7 @@ is refused), so v0.1.0 to v0.6.0 still need to be tagged by hand.
 
 ## After 0.4.0
 
-- [ ] Push the release tags (v0.1.0 to v0.6.0) and create their GitHub
+- [ ] Push the release tags (v0.1.0 to v0.7.0) and create their GitHub
       releases; the CHANGELOG compare links point to them
 - [x] Compare each period with the previous one instead of a fixed reference
       (`compare_periods(..., against="previous")`, `--against previous`), for
@@ -119,11 +120,13 @@ is refused), so v0.1.0 to v0.6.0 still need to be tagged by hand.
       when a column is unique; 3.1-3.6x faster at 1-5 million rows, 28 s at
       10 million. Sampling and a compiled binning pass are not needed for now
       (docs/design.md section 13)
+- [x] Release 0.7.0 (faster `compare`, category-dtype fix)
 
 ## Ideas
 
 - Weight columns by importance instead of worst-of grading
 - Detect a string identifier from a sample before hashing it whole: it is
   now about a third of the time `compare` spends on a 2-million-row table
-- Read Parquet snapshots column by column in the CLI, so the two tables need
-  not be in memory at once
+- Read Parquet snapshots column by column in the CLI, so only one column of
+  each snapshot is in memory at a time (the duplicate check would then need a
+  row hash built up column by column)

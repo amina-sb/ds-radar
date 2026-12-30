@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-29
+
+`compare` on large tables, 3-4 times faster, and a fix for columns with a
+`category` dtype.
+
 ### Added
 
 - `benchmarks/large_tables.py`: times `compare` on an event-like table of a
@@ -243,7 +248,8 @@ First release: the MVP (stages 1-4 of the roadmap).
 
 - Parse errors in a snapshot file now name the file.
 
-[Unreleased]: https://github.com/amina-sb/ds-radar/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/amina-sb/ds-radar/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/amina-sb/ds-radar/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/amina-sb/ds-radar/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/amina-sb/ds-radar/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/amina-sb/ds-radar/compare/v0.3.0...v0.4.0
