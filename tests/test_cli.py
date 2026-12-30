@@ -644,3 +644,100 @@ def test_from_report_of_an_incomplete_report_exits_2(tmp_path: Path, capsys: Cap
     code, out, err = _run(["--from-report", weekly], capsys)
     assert (code, out) == (2, "")
     assert "is not a ds-radar JSON report" in err
+
+
+@pytest.fixture(scope="module")
+def moved_age(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    """Two snapshots in which only ``age`` drifts (by 0.6 sd)."""
+    d = tmp_path_factory.mktemp("moved_age")
+    rng = np.random.default_rng(5)
+    ref = customers(rng, 3_000, 0, "2026-10-01")
+    cur = customers(rng, 3_000, 3_000, "2026-11-01")
+    cur["age"] += 0.6 * 11
+    ref.to_csv(d / "ref.csv", index=False)
+    cur.to_csv(d / "cur.csv", index=False)
+    return d / "ref.csv", d / "cur.csv"
+
+
+def test_weights_file_grades_by_weight(
+    moved_age: tuple[Path, Path], tmp_path: Path, capsys: Capture
+) -> None:
+    base = [*moved_age, "--dates", "signup_at"]
+    assert _run(base, capsys)[0] == 1
+    weights = tmp_path / "importance.json"
+    weights.write_text(json.dumps({"age": 0.02, "income": 0.5, "score": 0.48}), encoding="utf-8")
+    code, out, _ = _run(
+        [*base, "--weights", weights, "--default-weight", "0", "-f", "json"], capsys
+    )
+    assert code == 0
+    assert json.loads(out)["table_findings"][-1]["value"] == pytest.approx(0.02)
+    data = json.loads(_run([*base, "--weights", weights, "-f", "json"], capsys)[1])
+    assert data["grading"] == "weighted"
+    # without --default-weight 0 the other eight columns weigh 1 each
+    assert {c["column"]: c["weight"] for c in data["columns"]}["plan"] == 1.0
+
+
+def test_default_weight_alone_grades_with_equal_weights(
+    moved_age: tuple[Path, Path], capsys: Capture
+) -> None:
+    # one drifted column out of eleven holds 9.1% of the weight, below the warn level
+    args = [*moved_age, "--dates", "signup_at", "--default-weight", "1"]
+    code, out, _ = _run(args, capsys)
+    assert out.startswith("status: OK")
+    assert code == 0
+
+
+def test_weights_from_the_config_and_the_command_line(
+    moved_age: tuple[Path, Path], tmp_path: Path, capsys: Capture
+) -> None:
+    cfg = tmp_path / "radar.json"
+    cfg.write_text(
+        json.dumps({"columns": {"age": {"weight": 0}}, "dates": ["signup_at"]}), encoding="utf-8"
+    )
+    code, out, _ = _run([*moved_age, "-c", cfg, "-f", "json"], capsys)
+    assert json.loads(out)["status"] == "ok" and code == 0
+    # a weights file wins over the config for the columns it names
+    weights = tmp_path / "w.json"
+    weights.write_text(json.dumps({"age": 9}), encoding="utf-8")
+    assert _run([*moved_age, "-c", cfg, "--weights", weights], capsys)[0] == 1
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ("[1, 2]", "must be a JSON object"),
+        ('{"age": -1}', "weight of 'age' must be a non-negative number"),
+        ("{age: 1}", "invalid JSON"),
+    ],
+)
+def test_bad_weights_file_exits_2(
+    moved_age: tuple[Path, Path], tmp_path: Path, capsys: Capture, content: str, message: str
+) -> None:
+    weights = tmp_path / "w.json"
+    weights.write_text(content, encoding="utf-8")
+    code, _, err = _run([*moved_age, "--weights", weights], capsys)
+    assert code == 2 and message in err
+
+
+def test_unknown_column_in_the_weights_exits_2(
+    moved_age: tuple[Path, Path], tmp_path: Path, capsys: Capture
+) -> None:
+    weights = tmp_path / "w.json"
+    weights.write_text('{"agee": 1}', encoding="utf-8")
+    code, _, err = _run([*moved_age, "--weights", weights], capsys)
+    assert code == 2 and "in neither snapshot" in err
+
+
+def test_fail_on_new_follows_the_weighted_status(
+    moved_age: tuple[Path, Path], tmp_path: Path, capsys: Capture
+) -> None:
+    weights = tmp_path / "w.json"
+    weights.write_text(json.dumps({"age": 0.02, "income": 0.98}), encoding="utf-8")
+    ref, cur = moved_age
+    previous = tmp_path / "previous.json"
+    # the previous run compared the reference with itself: nothing was flagged
+    _run([ref, ref, "--dates", "signup_at", "-o", previous], capsys)
+    args = [ref, cur, "--dates", "signup_at", "--weights", weights, "--default-weight", "0"]
+    code, out, _ = _run([*args, "--previous", previous, "--fail-on-new"], capsys)
+    assert "new" in out and "age" in out  # the drift on age is reported as new
+    assert code == 0

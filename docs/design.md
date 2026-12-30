@@ -837,6 +837,14 @@ puts only the other flagged messages (new categories, out-of-range values,
 constant column) in the notes; the full list of flagged findings follows per
 column.
 
+A weighted comparison adds a Weight column to the Markdown and HTML tables,
+holding each column's share of the total weight rather than the raw weight,
+since only the share enters the grading; a positive share below 0.1% is
+shown as `<0.1%`, not rounded to zero. The text form lists the
+`weighted_drift` finding even when it is `ok`: it is what decided the
+status, and without it a report reading `status: OK` above a column graded
+`drift` would look like a bug.
+
 ### HTML
 
 `render.to_html` is the report a person reads after a gate fails. It is one
@@ -917,8 +925,8 @@ file on its own. Two problems follow:
 ### Configuration file
 
 `--config` takes JSON with global `thresholds`, per-column entries (`kind`,
-`ignore` and any threshold field) under `columns`, `keys`, `dates` and
-`multivariate`. JSON
+`ignore`, `weight` and any threshold field) under `columns`, `keys`, `dates`,
+`multivariate` and `default_weight`. JSON
 rather than TOML or YAML: `tomllib` is only in the standard library from Python
 3.11, the package supports 3.10, and a YAML parser would be a dependency for
 one file. Unknown keys at any level are errors, for the same reason as unknown
@@ -929,6 +937,16 @@ Command-line column options are merged into the file (`--ignore`, `--dates`,
 config. `--keys` and `--alpha` replace the file's value instead: a key is a set
 of columns that identifies a row together, and a union of two such sets is a
 different key.
+
+Column weights come from a `weight` field in a column entry or from
+`--weights FILE`, a JSON object of column name to weight; the file's weights
+win for the columns it names. A separate file rather than only the config,
+because weights are usually produced by the training job (feature
+importances dumped next to the model) while the config is written by hand;
+the training job can then rewrite its file without touching the thresholds.
+Any weight, a `default_weight` in the file or `--default-weight` switches to
+weighted grading, so `--default-weight 1` alone grades on the share of
+drifted columns.
 
 ### Comparing with the previous run (`history.py`)
 
@@ -994,6 +1012,12 @@ HTML reports and `--fail-on-new` gates on `regression_status()`:
   the path can therefore only make the gate stricter, never let a problem
   through. A file that exists but is not a report of this schema version is
   an error.
+- **Weighted reports gate on table findings.** When the current report was
+  graded by weight, `regression_status()` takes the worst new or worsened
+  *table* finding, the same rule as the report's own status (section 9). A
+  zero-weight column that starts to drift is listed as new but does not fail
+  `--fail-on-new`; enough weight drifting makes `weighted_drift` new or
+  worse, and that does.
 - **`--fail-on-new` modifies `--fail-on`** rather than being a second
   threshold, so the levels (`warn`, `drift`, `never`) mean the same thing in
   both modes. It requires `--previous`: without it, there is nothing for the

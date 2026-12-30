@@ -12,8 +12,7 @@ detection and the multivariate check; 0.4.0 adds the comparison by period;
 stores bin counts and re-draws stored reports, single and by period; 0.7.0
 makes `compare` 3-4 times faster on large tables.
 
-**Next up:** weights in the config file, the command line and the rendered
-reports. The release tags cannot be pushed from the scheduled runs (the push
+**Next up:** release 0.8.0 (weighted grading); then the Ideas below. The release tags cannot be pushed from the scheduled runs (the push
 is refused), so v0.1.0 to v0.7.0 still need to be tagged by hand.
 
 ## Stage 1 - Drift metrics (done)
@@ -129,9 +128,11 @@ is refused), so v0.1.0 to v0.7.0 still need to be tagged by hand.
       that drifted or is flagged; on 200-row snapshots with nothing changed
       the gate fails in 2.5% of runs instead of 19% (#9, docs/design.md
       section 9)
-- [ ] Weights in the config file and on the command line, a weight column in
-      the text, Markdown and HTML reports, and `--fail-on-new` that follows
-      the weighted status
+- [x] Weights in the config file and on the command line (`weight`,
+      `default_weight`, `--weights FILE`, `--default-weight`), a Weight
+      column in the Markdown and HTML reports, and `--fail-on-new` that
+      follows the weighted status
+- [ ] Release 0.8.0 (weighted grading)
 
 ## Ideas
 

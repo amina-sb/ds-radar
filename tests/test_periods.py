@@ -157,6 +157,18 @@ def test_other_arguments_go_to_compare() -> None:
     assert [c.column for c in comparison.columns] == ["age"]
 
 
+def test_weighted_periods_keep_the_column_grid(
+    drifting: tuple[pd.DataFrame, pd.DataFrame],
+) -> None:
+    reference, current = drifting
+    res = compare_periods(reference, current, time_column="created_at", weights={"age": 0.0})
+    # age still drifts from the 8th in the grid, but holds no weight
+    assert res.column_statuses("age") == [Status.OK] * 7 + [Status.DRIFT] * 5
+    assert res.onset("age") is not None
+    assert all(p.status is Status.OK for p in res.periods)
+    assert res.status is Status.OK
+
+
 def test_against_previous_flags_a_step_only_where_it_happens(
     drifting: tuple[pd.DataFrame, pd.DataFrame],
 ) -> None:

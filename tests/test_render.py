@@ -324,3 +324,45 @@ def test_html_importance_table_links_to_columns(broken_correlation: Comparison) 
 def test_no_importances_without_the_multivariate_check(drifted_comparison: Comparison) -> None:
     assert "multivariate" not in to_markdown(drifted_comparison)
     assert "Multivariate check" not in to_html(drifted_comparison)
+
+
+# ------------------------------------------------------------- weighted grading
+
+
+@pytest.fixture(scope="module")
+def weighted_comparison() -> Comparison:
+    """Only age moves, and it holds 2% of the weight."""
+    rng = np.random.default_rng(6)
+    ref = customers(rng, 3_000, 0, "2026-10-01")
+    cur = customers(rng, 3_000, 3_000, "2026-11-01")
+    cur["age"] += 0.6 * 11
+    weights = {"age": 0.02, "income": 0.5, "score": 0.48}
+    return compare(ref, cur, weights=weights, default_weight=0.0)
+
+
+def test_text_always_shows_the_weighted_verdict(weighted_comparison: Comparison) -> None:
+    lines = to_text(weighted_comparison).splitlines()
+    assert lines[0] == "status: OK"
+    assert lines[3].split()[:2] == ["(table)", "ok"]
+    assert "2.0% of the column weight drifted" in lines[3]
+    assert lines[4].split()[:2] == ["age", "drift"]
+
+
+def test_markdown_has_a_weight_column_only_when_weighted(
+    weighted_comparison: Comparison, clean_comparison: Comparison
+) -> None:
+    rows = [r for r in to_markdown(weighted_comparison).splitlines() if r.startswith("| ")]
+    assert "| Weight |" in rows[0]
+    assert {len(r.split(" | ")) for r in rows} == {8}
+    cells = {r.split(" | ")[0]: r.split(" | ")[3] for r in rows[1:]}
+    assert cells["| `income`"] == "50.0%"
+    assert cells["| `plan`"] == "0"
+    assert "Weight" not in to_markdown(clean_comparison)
+
+
+def test_html_weight_column(weighted_comparison: Comparison, clean_comparison: Comparison) -> None:
+    page = to_html(weighted_comparison)
+    check_tags(page)
+    assert '<th class="num">Weight</th>' in page
+    assert '<td class="num">48.0%</td>' in page
+    assert "Weight</th>" not in to_html(clean_comparison)

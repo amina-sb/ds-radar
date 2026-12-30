@@ -38,6 +38,19 @@ def test_full_config() -> None:
     assert cfg.multivariate
 
 
+def test_column_weights_switch_on_weighted_grading() -> None:
+    cfg = parse_config({"columns": {"age": {"weight": 3, "psi_drift": 0.4}, "plan": {}}})
+    assert cfg.weights == {"age": 3.0}
+    assert cfg.default_weight == 1.0
+    assert cfg.overrides == {"age": {"psi_drift": 0.4}}
+
+
+def test_default_weight_alone_grades_with_equal_weights() -> None:
+    assert parse_config({}).weights is None
+    cfg = parse_config({"default_weight": 0})
+    assert cfg.weights == {} and cfg.default_weight == 0.0
+
+
 def test_ignore_false_is_allowed() -> None:
     assert parse_config({"columns": {"x": {"ignore": False}}}).ignore == []
 
@@ -59,6 +72,10 @@ def test_ignore_false_is_allowed() -> None:
         ({"keys": "id"}, "keys must be a list"),
         ({"dates": [1]}, "dates must be a list"),
         ({"multivariate": "yes"}, "multivariate must be true or false"),
+        ({"columns": {"x": {"weight": -1}}}, "columns.x.weight must be a non-negative"),
+        ({"columns": {"x": {"weight": "high"}}}, "columns.x.weight must be a non-negative"),
+        ({"default_weight": float("nan")}, "default_weight must be a non-negative"),
+        ({"default_weight": True}, "default_weight must be a non-negative"),
     ],
 )
 def test_invalid_configs(data: object, message: str) -> None:
