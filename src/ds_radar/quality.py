@@ -102,8 +102,11 @@ class CardinalityChange:
 
 def cardinality_change(reference: ArrayLike, current: ArrayLike) -> CardinalityChange:
     """Compare the distinct non-missing values of a (categorical) column."""
-    ref = value_counts(reference)
-    cur = value_counts(current)
+    return cardinality_change_from_counts(value_counts(reference), value_counts(current))
+
+
+def cardinality_change_from_counts(ref: pd.Series, cur: pd.Series) -> CardinalityChange:
+    """:func:`cardinality_change` from the ``value_counts`` of each snapshot."""
     if ref.empty or cur.empty:
         raise ValueError("both snapshots need at least one non-missing value")
     new = cur[~cur.index.isin(ref.index)]
@@ -285,6 +288,13 @@ def constant_change(reference: ArrayLike, current: ArrayLike) -> ConstantChange:
     """
     n_ref, top_ref, share_ref = _top(reference)
     n_cur, top_cur, share_cur = _top(current)
+    return ConstantChange(n_ref, n_cur, top_ref, top_cur, share_ref, share_cur)
+
+
+def constant_change_from_counts(ref: pd.Series, cur: pd.Series) -> ConstantChange:
+    """:func:`constant_change` from the ``value_counts`` of each snapshot."""
+    n_ref, top_ref, share_ref = _top_of_counts(ref)
+    n_cur, top_cur, share_cur = _top_of_counts(cur)
     return ConstantChange(n_ref, n_cur, top_ref, top_cur, share_ref, share_cur)
 
 

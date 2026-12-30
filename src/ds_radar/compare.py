@@ -25,7 +25,14 @@ from typing import Any
 
 import pandas as pd
 
-from ds_radar.binning import BinnedCounts, ColumnKind, bin_columns, infer_kind
+from ds_radar.binning import (
+    BinnedCounts,
+    ColumnKind,
+    bin_categorical_from_counts,
+    bin_numeric,
+    infer_kind,
+    value_counts,
+)
 from ds_radar.metrics import DriftResult, chi_square_from_counts, ks_test, psi_from_counts
 from ds_radar.multivariate import MIN_ROWS, DomainClassifierResult, domain_classifier_test
 from ds_radar.quality import (
@@ -34,8 +41,9 @@ from ds_radar.quality import (
     DuplicateChange,
     MissingChange,
     RangeChange,
-    cardinality_change,
+    cardinality_change_from_counts,
     constant_change,
+    constant_change_from_counts,
     duplicate_change,
     missing_change,
     range_change,
@@ -285,7 +293,14 @@ def _compare_column(
 ) -> ColumnReport:
     kind = infer_kind(ref) if forced_kind is None else forced_kind
     miss = missing_change(ref, cur)
-    const = constant_change(ref, cur)
+    # Hash a categorical column once: the constant, identifier, cardinality
+    # and binning steps all start from the same value counts.
+    ref_counts = cur_counts = None
+    if kind is ColumnKind.CATEGORICAL:
+        ref_counts, cur_counts = value_counts(ref), value_counts(cur)
+        const = constant_change_from_counts(ref_counts, cur_counts)
+    else:
+        const = constant_change(ref, cur)
     findings = [
         Finding(
             "missing",
@@ -298,14 +313,17 @@ def _compare_column(
         msg = f"column became constant ({const.top_value_current!r})"
         findings.append(Finding("constant", Status.DRIFT, msg))
 
-    skipped = skip_reason(ref, kind, check_identifier=forced_kind is None)
+    skipped = skip_reason(ref, kind, check_identifier=forced_kind is None, counts=ref_counts)
     if skipped is not None:
         return ColumnReport(name, kind, findings, miss, const, skipped=skipped)
     comparable = not kind_changed and const.n_unique_reference > 0 and const.n_unique_current > 0
     if not comparable:
         return ColumnReport(name, kind, findings, miss, const)
 
-    bins = bin_columns(ref, cur, kind=kind, n_bins=t.n_bins)
+    if ref_counts is None or cur_counts is None:
+        bins = bin_numeric(ref, cur, t.n_bins)
+    else:
+        bins = bin_categorical_from_counts(ref_counts, cur_counts)
     drift: dict[str, DriftResult] = {}
     drift["psi"] = DriftResult(
         "psi", psi_from_counts(bins.reference, bins.current), bins.n_reference, bins.n_current
@@ -327,7 +345,8 @@ def _compare_column(
         status = _grade(vr.share, t.out_of_range_warn, t.out_of_range_drift, vr.p_value, t.alpha)
         findings.append(Finding("out_of_range", status, _range_message(vr), vr.share))
     else:
-        card = cardinality_change(ref, cur)
+        assert ref_counts is not None and cur_counts is not None
+        card = cardinality_change_from_counts(ref_counts, cur_counts)
         status = _grade(card.new_share, t.new_share_warn, t.new_share_drift, card.p_value, t.alpha)
         noun = "category" if len(card.new) == 1 else "categories"
         msg = f"{len(card.new)} new {noun}, {card.new_share:.1%} of rows{_p(card.p_value)}"

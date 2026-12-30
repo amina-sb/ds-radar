@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from ds_radar.binning import ColumnKind
+from ds_radar.binning import ColumnKind, value_counts
 
 # A categorical column is treated as an identifier when at least this share of its
 # reference values is distinct and it has at least ID_MIN_UNIQUE of them.
@@ -47,12 +47,20 @@ def _numeric_identifier_reason(values: pd.Series) -> str | None:
     return None
 
 
-def skip_reason(ref: pd.Series, kind: ColumnKind, *, check_identifier: bool) -> str | None:
+def skip_reason(
+    ref: pd.Series,
+    kind: ColumnKind,
+    *,
+    check_identifier: bool,
+    counts: pd.Series | None = None,
+) -> str | None:
     """Why the distribution of this column should not be compared, if it should not.
 
     Timestamps move forward between snapshots by construction, and identifiers
     are new in every batch, so both would always be graded as drift. A column
     whose kind was set explicitly is never treated as an identifier.
+    ``counts``, the :func:`~ds_radar.binning.value_counts` of ``ref`` if
+    already computed, saves hashing a categorical column again.
     """
     dtype = ref.dtype
     if (
@@ -62,10 +70,11 @@ def skip_reason(ref: pd.Series, kind: ColumnKind, *, check_identifier: bool) -> 
     ):
         return "datetime column"
     if check_identifier and kind is ColumnKind.CATEGORICAL:
-        values = ref.dropna()
-        n_unique = values.nunique()
-        if n_unique >= ID_MIN_UNIQUE and n_unique >= ID_UNIQUE_RATIO * len(values):
-            return f"identifier-like: {n_unique / len(values):.0%} of reference values are distinct"
+        if counts is None:
+            counts = value_counts(ref)
+        n_unique, n = len(counts), int(counts.sum())
+        if n_unique >= ID_MIN_UNIQUE and n_unique >= ID_UNIQUE_RATIO * n:
+            return f"identifier-like: {n_unique / n:.0%} of reference values are distinct"
     if check_identifier and kind is ColumnKind.NUMERIC:
         return _numeric_identifier_reason(ref.dropna())
     return None

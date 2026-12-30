@@ -117,8 +117,11 @@ def bin_categorical(reference: ArrayLike, current: ArrayLike) -> BinnedCounts:
     Reference categories come first, most frequent first; categories that only
     appear in the current sample follow in the same order.
     """
-    ref = value_counts(reference)
-    cur = value_counts(current)
+    return bin_categorical_from_counts(value_counts(reference), value_counts(current))
+
+
+def bin_categorical_from_counts(ref: pd.Series, cur: pd.Series) -> BinnedCounts:
+    """:func:`bin_categorical` from the :func:`value_counts` of each sample."""
     if ref.empty:
         raise ValueError("reference has no non-missing values")
     if cur.empty:
