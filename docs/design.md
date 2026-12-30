@@ -307,7 +307,9 @@ among the compared ones is not hashed at all (section 13).
 A column's status is its worst finding; the comparison's status is the worst of
 the table findings (schema, duplicates) and all columns. Worst-of keeps the
 rule easy to state in a CI gate ("fail on any drift") at the cost of not
-weighting columns by importance; per-column overrides cover that.
+weighting columns by importance; per-column overrides cover single columns,
+and weighted grading (below) replaces the rule when the columns are a model's
+features with known importances.
 
 ### Effect size, gated by significance
 
@@ -431,6 +433,78 @@ raises instead of disabling a check.
 Ignored columns are dropped before the schema diff and the duplicate check, so
 a per-row load timestamp, present in both snapshots, does not make every
 double-loaded row look unique.
+
+### Weighted grading
+
+`compare(..., weights={column: w}, default_weight=1.0)` grades the columns
+by weight instead. Each column shared by both snapshots gets its named weight
+or `default_weight`; with total weight `W`, two shares are computed:
+
+```
+s_drift   = sum of w_i over columns graded drift          / W
+s_flagged = sum of w_i over columns graded warn or drift  / W
+```
+
+The table finding `weighted_drift` is `drift` when `s_drift >=
+weighted_drift` (default 0.25), else `warn` when `s_flagged >=
+weighted_warn` (default 0.1), else `ok`; its value is `s_drift`. The
+comparison's status is then the worst *table* finding: schema changes,
+duplicates and the multivariate check still gate on their own, while a
+column gates only through its share of the weight. Column statuses and
+findings are computed exactly as before and still reported. When every
+weight is zero the finding is `ok` and says so.
+
+Two shares rather than one weighted score, because a single score has to
+trade warnings against drift. With a score of 1 per drifted and 0.5 per
+warned column, a top feature holding 60% of the weight at `warn` scores 0.3
+and becomes `drift`; with warnings left out it scores 0 and the change is
+not reported at all. Keeping the levels apart means a warning never adds up
+to a drift and a drift on a negligible column is still visible as a warning
+once enough weight is flagged.
+
+**What the weights mean.** They are relative; only `w_i / W` enters. The
+intended source is a model's feature importances (permutation importance,
+mean absolute SHAP), with `default_weight=0` so that columns the model does
+not read are reported but do not gate. `weights={}` gives every column the
+same weight: the gate then fails when a quarter of the columns drift, the
+rule some monitoring tools call dataset drift (there usually at a half).
+
+**Defaults.** 0.25 and 0.1 are a quarter and a tenth of the importance mass.
+They are levels, not tests: the column findings are already gated by their
+own tests, and `s_drift` is a sum of their verdicts. Their consequences,
+from `benchmarks/weighted_grading.py` (20 normal features, importance
+`1 / rank`: the top feature holds 27.8%, the top three 51.0%, the bottom ten
+18.6%; 200 runs per row):
+
+| Moved | Rows | Weight moved | Worst-of: drift / warn+ | Importance: drift / warn+ | Equal: drift / warn+ |
+| --- | ---: | ---: | --- | --- | --- |
+| nothing | 200 | 0 | 19.0% / 41.5% | 2.5% / 6.5% | 0.0% / 9.0% |
+| nothing | 2,000 | 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| least important, 1 sd | 2,000 | 1.4% | 100% / 100% | 0 / 0 | 0 / 0 |
+| five least important, 1 sd | 2,000 | 7.8% | 100% / 100% | 0 / 0 | 100% / 100% |
+| most important, 1 sd | 2,000 | 27.8% | 100% / 100% | 100% / 100% | 0 / 0 |
+| features 4-8, 1 sd | 2,000 | 24.6% | 100% / 100% | 0 / 100% | 100% / 100% |
+| top three, 0.4 sd | 2,000 | 51.0% | 7.5% / 100% | 3.0% / 100% | 0 / 100% |
+
+On small snapshots, where single columns are graded `drift` by chance,
+worst-of fails the gate in 19% of runs with nothing changed and weighted
+grading in 2.5%: those are the runs in which the false alarm fell on the top
+feature, whose 27.8% alone exceeds 0.25. That is the general rule: a column
+whose weight is at least `weighted_drift` of the total gates like it does
+under worst-of, and a set of columns gates when their weights add up to it.
+The "features 4-8" row sits just below the level and only warns, which is
+the price of any fixed level. Equal weights miss a drift on the top feature
+(one column is 5% of the weight) - they are for tables whose columns matter
+alike, not for model features.
+
+**Alternatives considered.** A weighted average of PSI (or of any metric)
+across columns mixes statistics that are not on one scale (PSI, KS `D`,
+rates of missing values) and lets a large PSI on one column hide behind many
+small ones. Weighting inside each check (a lower `psi_drift` for important
+columns) is what `overrides` already does, one column at a time; weights
+state the same intent once for the whole table. Thresholds on the weighted
+count of `drift` findings rather than columns would count a column twice
+when PSI and KS agree.
 
 ## 10. Multivariate drift (`multivariate.py`)
 
@@ -667,6 +741,10 @@ known keys keeps working.
   columns, and `importance` as a list of `{column, auc_drop}`, largest first,
   since a list keeps the order and an object need not), or `null` when it was
   not requested or not run. Added after 0.2.0, within schema version 1.
+- `grading` is `"weighted"` when the comparison was graded by weight, else
+  `"worst"`, and each column carries its `weight` (`null` without weights),
+  so a stored weighted report reads back with the same status. Added after
+  0.7.0, within schema version 1; reports without the key read as worst-of.
 - `bins` holds a compared column's bin counts when the report is written with
   `bins=True` (`--bin-counts`), else `null`. Added after 0.5.0, within schema
   version 1. A numeric column stores its interior `edges` (the last bin is
@@ -1263,8 +1341,10 @@ duplicate hash.
   `n_bins` are not comparable.
 - Infinite values in a numeric column fall into the outer bins for PSI, JS and
   chi-square, but are ordinary (extreme) values for KS.
-- Grading takes the worst finding, so one unimportant column can fail a whole
-  comparison; use `overrides` or `ignore` for columns that are expected to move.
+- By default grading takes the worst finding, so one unimportant column can
+  fail a whole comparison; use `overrides` or `ignore` for columns that are
+  expected to move, or `weights` (section 9). Weighted grading has fixed
+  levels: a set of drifted columns just below `weighted_drift` only warns.
 - The identifier heuristics miss IDs with repeated values (a customer ID in an
   orders table) and shuffled integer keys with many gaps; both need `ignore`.
   A table sorted by an all-distinct integer feature has that feature taken for
