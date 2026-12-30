@@ -23,7 +23,9 @@ from dataclasses import dataclass, field, fields, replace
 from enum import Enum
 from typing import Any
 
+import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 
 from ds_radar.binning import (
     BinnedCounts,
@@ -282,6 +284,10 @@ def _multivariate(
     return Finding("multivariate", status, msg, res.auc), res
 
 
+def _sorted_values(values: pd.Series) -> NDArray[np.float64]:
+    return np.sort(values.dropna().to_numpy(dtype=np.float64))
+
+
 def _compare_column(
     name: str,
     ref: pd.Series,
@@ -320,10 +326,19 @@ def _compare_column(
     if not comparable:
         return ColumnReport(name, kind, findings, miss, const)
 
+    ks = vr = card = None
     if ref_counts is None or cur_counts is None:
-        bins = bin_numeric(ref, cur, t.n_bins)
+        # One sort per snapshot: the bins, the KS test and the range check
+        # give the same results on sorted values, and SciPy's KS test is
+        # several times faster when its input is already sorted.
+        ref_x, cur_x = _sorted_values(ref), _sorted_values(cur)
+        bins = bin_numeric(ref_x, cur_x, t.n_bins)
+        ks = ks_test(ref_x, cur_x)
+        vr = range_change(ref_x, cur_x)
     else:
         bins = bin_categorical_from_counts(ref_counts, cur_counts)
+        card = cardinality_change_from_counts(ref_counts, cur_counts)
+
     drift: dict[str, DriftResult] = {}
     drift["psi"] = DriftResult(
         "psi", psi_from_counts(bins.reference, bins.current), bins.n_reference, bins.n_current
@@ -334,19 +349,15 @@ def _compare_column(
     status = _grade(value, t.psi_warn, t.psi_drift, chi_p, t.alpha)
     findings.append(Finding("psi", status, f"PSI {value:.3f}{_p(chi_p)}", value))
 
-    card = vr = None
-    if kind is ColumnKind.NUMERIC:
-        ks = drift["ks"] = ks_test(ref, cur)
+    if ks is not None and vr is not None:
+        drift["ks"] = ks
         status = _grade(ks.statistic, t.ks_warn, t.ks_drift, ks.p_value, t.alpha)
         findings.append(
             Finding("ks", status, f"KS {ks.statistic:.3f}{_p(ks.p_value)}", ks.statistic)
         )
-        vr = range_change(ref, cur)
         status = _grade(vr.share, t.out_of_range_warn, t.out_of_range_drift, vr.p_value, t.alpha)
         findings.append(Finding("out_of_range", status, _range_message(vr), vr.share))
-    else:
-        assert ref_counts is not None and cur_counts is not None
-        card = cardinality_change_from_counts(ref_counts, cur_counts)
+    if card is not None:
         status = _grade(card.new_share, t.new_share_warn, t.new_share_drift, card.p_value, t.alpha)
         noun = "category" if len(card.new) == 1 else "categories"
         msg = f"{len(card.new)} new {noun}, {card.new_share:.1%} of rows{_p(card.p_value)}"
