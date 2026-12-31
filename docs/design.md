@@ -1374,6 +1374,37 @@ would change results for a speed-up the current code mostly already has;
 neither is planned. A table without any unique column still pays for the
 duplicate hash.
 
+A later profile on a faster container (2.6 s at 2 million rows) found two
+more passes over numeric columns that gave nothing new:
+
+- `ks_2samp` sorted its already sorted input and ranked the pooled sample
+  (0.44 s for the four KS tests); above 10,000 rows the statistic now comes
+  from one merge of the two sorted runs (section 5), 0.25 s;
+- the constant check sorted each numeric column in its own dtype, and the
+  drift checks then sorted a float64 copy. Converting sorted integers to
+  float64 keeps them sorted, so `compare` sorts once and converts
+  (`quality.sorted_values`); the constant check keeps the original dtype for
+  its top value, and reports are byte-for-byte the same.
+
+Same container, two runs per size, the faster run shown:
+
+| rows      | 0.8.0  | KS merge | one sort | speed-up |
+|-----------|-------:|---------:|---------:|---------:|
+| 1 million | 1.08 s | 0.96 s   | 0.78 s   | 1.4x     |
+| 2 million | 2.61 s | 2.36 s   | 1.97 s   | 1.3x     |
+| 5 million | 7.43 s | 6.66 s   | 5.80 s   | 1.3x     |
+
+The two hashes of the string identifier (reference and current) are now
+43% of the time. Detecting the identifier from a sample and not hashing it
+whole was considered and dropped: the full distinct count is what the
+constant check reports and what lets the duplicate check skip the row hash
+(section 8), and the row hash costs more than the column hash it would
+save. Hashing an `object` column through Arrow strings would cut its hash
+from 0.40 s to 0.26 s including the conversion, but makes low-cardinality
+columns twice as slow and needs `pyarrow`; with pandas 3 and `pyarrow`
+installed, the CSV reader already returns Arrow-backed strings, which hash in
+0.20 s. The benchmark keeps `object` strings, the pandas 2 default.
+
 ## 14. Known limitations
 
 - The column checks are univariate. A change in the joint distribution with
