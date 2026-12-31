@@ -136,10 +136,17 @@ tagged by hand.
       follows the weighted status
 - [x] Release 0.8.0 (weighted grading)
 
+## After 0.8.0
+
+- [x] KS statistic from the sorted samples instead of `ks_2samp` above
+      10,000 rows, and one sort per numeric column instead of two:
+      1.3-1.4x faster on the large-table benchmark (#10)
+- [x] Sampling the string identifier before hashing it: dropped, its full
+      distinct count feeds the constant check and the duplicate shortcut
+      (docs/design.md, section 13)
+
 ## Ideas
 
-- Detect a string identifier from a sample before hashing it whole: it is
-  now about a third of the time `compare` spends on a 2-million-row table
 - Read Parquet snapshots column by column in the CLI, so only one column of
   each snapshot is in memory at a time (the duplicate check would then need a
   row hash built up column by column)

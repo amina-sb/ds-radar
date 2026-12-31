@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `ks_test` computes the statistic from one merge of the two sorted samples
+  above 10,000 values per sample instead of calling `ks_2samp`, with the same
+  asymptotic p-value; values can differ from SciPy's in the last digit (#10).
+- `compare` sorts a numeric column once for the constant check and the drift
+  checks (new `quality.sorted_values` and `constant_change_from_sorted`).
+  Together 1.3-1.4x faster on `benchmarks/large_tables.py`
+  (docs/design.md, section 13).
+
 ## [0.8.0] - 2026-12-30
 
 Grading by column weight, for tables whose columns do not matter alike.
