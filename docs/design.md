@@ -143,6 +143,25 @@ to 1 there, and emits a `RuntimeWarning`. `ks_test` keeps the fallback and
 silences that one warning, which said nothing a user could act on and
 showed up in about one in a hundred daily comparisons of integer columns.
 
+**Large samples.** Above 10,000 values in either sample `ks_test` no longer
+calls `ks_2samp`. SciPy sorts both samples and then ranks the pooled sample,
+a third sort, although `compare` already passes sorted columns (section 13).
+Both empirical CDFs are step functions that change only at sample values,
+so `D` is reached at one of them. A stable sort of the concatenated sorted
+samples is a single merge (Timsort detects the two runs), a running count of
+the positions taken from the reference gives `n F_ref` and `m F_cur` at each
+pooled value, and only the last position of a run of equal values is kept,
+so ties are counted once. The p-value is the one `ks_2samp` uses at that
+size: the one-sample Kolmogorov distribution at the effective size
+`round(n m / (n + m))`, `kstwo.sf(D, round(n m / (n + m)))` (Hodges, 1958,
+on the two-sample approximation; Simard & L'Ecuyer, 2011, on computing the
+distribution). The statistic is
+the exact fraction where SciPy's carries round-off from `linspace`
+(0.04826 instead of 0.048260000000000025), so reports can differ in the last
+digit; the tests compare both to 1e-12 with ties, unequal sizes, infinite
+values and unsorted input. Up to 10,000 values `ks_2samp` and its exact
+p-value are kept: there the sort is cheap.
+
 ## 6. Chi-square test of homogeneity (`metrics.chi_square_test`)
 
 The two snapshots are the rows of a `2 x k` table of bin counts, and
@@ -1396,6 +1415,8 @@ duplicate hash.
 - Hanley, J. A., & McNeil, B. J. (1982). The meaning and use of the area
   under a receiver operating characteristic (ROC) curve. *Radiology*, 143(1),
   29-36.
+- Hodges, J. L. (1958). The significance probability of the Smirnov
+  two-sample test. *Arkiv for Matematik*, 3(5), 469-486.
 - Lin, J. (1991). Divergence measures based on the Shannon entropy. *IEEE
   Transactions on Information Theory*, 37(1), 145-151.
 - Lopez-Paz, D., & Oquab, M. (2017). Revisiting classifier two-sample tests.
@@ -1403,6 +1424,9 @@ duplicate hash.
 - Mann, H. B., & Whitney, D. R. (1947). On a test of whether one of two random
   variables is stochastically larger than the other. *Annals of Mathematical
   Statistics*, 18(1), 50-60.
+- Simard, R., & L'Ecuyer, P. (2011). Computing the two-sided
+  Kolmogorov-Smirnov distribution. *Journal of Statistical Software*, 39(11),
+  1-18.
 - Siddiqi, N. (2006). *Credit Risk Scorecards: Developing and Implementing
   Intelligent Credit Scoring*. Wiley.
 - Wilks, S. S. (1941). Determination of sample sizes for setting tolerance
