@@ -9,6 +9,7 @@ from ds_radar.metrics import (
     chi_square_test,
     js_distance,
     js_distance_from_counts,
+    ks_statistic_sorted,
     ks_test,
     pool_sparse_bins,
     psi,
@@ -153,6 +154,49 @@ def test_ks_does_not_warn_when_the_exact_p_value_fails() -> None:
         res = ks_test(x, y)
     assert res.statistic == pytest.approx(0.0125)
     assert res.p_value == pytest.approx(1.0)
+
+
+def test_ks_statistic_sorted_counts_ties_once() -> None:
+    # F_x(1) = 2/3 against F_y(1) = 1/3; both CDFs reach 1 at 2
+    x = np.array([1.0, 1.0, 2.0])
+    y = np.array([1.0, 2.0, 2.0])
+    assert ks_statistic_sorted(x, y) == pytest.approx(1 / 3)
+    assert ks_statistic_sorted(x, x) == 0.0
+    assert ks_statistic_sorted(np.array([0.0]), np.array([1.0])) == 1.0
+
+
+def _large_pairs() -> list[tuple[str, np.ndarray, np.ndarray]]:
+    rng = np.random.default_rng(12)
+    return [
+        ("continuous", rng.normal(size=30_000), rng.normal(0.02, 1.0, 12_345)),
+        ("counts", rng.poisson(3.0, 20_000).astype(float), rng.poisson(3.1, 25_000).astype(float)),
+        ("rounded", np.round(rng.gamma(2.0, 1.0, 15_000), 1), np.round(rng.gamma(2.0, 1.0, 40), 1)),
+        (
+            "infinite",
+            np.append(rng.normal(size=11_000), np.inf),
+            np.append(rng.normal(size=900), -np.inf),
+        ),
+        ("identical", np.arange(20_000.0), np.arange(20_000.0)),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "x", "y"), _large_pairs(), ids=lambda v: v if isinstance(v, str) else ""
+)
+def test_ks_matches_scipy_above_the_exact_limit(name: str, x: np.ndarray, y: np.ndarray) -> None:
+    expected = stats.ks_2samp(x, y)
+    for a, b in [(x, y), (np.sort(x), np.sort(y)), (y, x)]:
+        res = ks_test(a, b)
+        assert res.statistic == pytest.approx(expected.statistic, abs=1e-12)
+        assert res.p_value == pytest.approx(expected.pvalue, rel=1e-9, abs=1e-300)
+
+
+def test_ks_keeps_the_exact_p_value_for_small_samples() -> None:
+    rng = np.random.default_rng(13)
+    x, y = rng.normal(size=10_000), rng.normal(0.05, 1.0, 300)
+    expected = stats.ks_2samp(x, y, method="exact")
+    res = ks_test(x, y)
+    assert (res.statistic, res.p_value) == (expected.statistic, expected.pvalue)
 
 
 def test_ks_rejects_categorical_and_empty() -> None:

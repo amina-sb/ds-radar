@@ -130,12 +130,45 @@ def js_distance(
     )
 
 
+# SciPy's ks_2samp computes the exact p-value up to this many values per sample
+# and the asymptotic one above it.
+KS_EXACT_MAX_N = 10_000
+
+
+def _sorted(x: NDArray[np.float64]) -> NDArray[np.float64]:
+    return x if bool(np.all(x[:-1] <= x[1:])) else np.sort(x)
+
+
+def ks_statistic_sorted(x: NDArray[np.float64], y: NDArray[np.float64]) -> float:
+    """``sup |F_x - F_y|`` of two sorted samples without missing values.
+
+    Both empirical CDFs are step functions that only change at sample values,
+    so the supremum is reached at one of them. A stable sort of the two
+    concatenated runs is a single merge (Timsort finds the runs), and a
+    running count of the values taken from ``x`` gives both CDFs at every
+    pooled value; within a run of equal values only the last position counts.
+    """
+    n, m = x.size, y.size
+    pooled = np.concatenate((x, y))
+    order = np.argsort(pooled, kind="stable")
+    merged = pooled[order]
+    from_x = np.cumsum(order < n)
+    from_y = np.arange(1, n + m + 1) - from_x
+    last = np.append(merged[1:] != merged[:-1], True)
+    return float(np.abs(from_x[last] / n - from_y[last] / m).max())
+
+
 def ks_test(reference: ArrayLike, current: ArrayLike) -> DriftResult:
     """Two-sample Kolmogorov-Smirnov test on a numeric column (missing values dropped).
 
     The statistic is the largest gap between the two empirical CDFs. It needs
     no binning, but with large samples the p-value flags differences far too
     small to matter, so gate on the statistic rather than on the p-value.
+
+    Above ``KS_EXACT_MAX_N`` values in either sample the p-value is Smirnov's
+    asymptotic one, as in ``scipy.stats.ks_2samp``, and the statistic is
+    computed here without ranking the pooled sample; sorted input (what
+    :func:`~ds_radar.compare.compare` passes) is not sorted again.
     """
     if infer_kind(reference) is not ColumnKind.NUMERIC:
         raise ValueError("the KS test needs a numeric column")
@@ -144,6 +177,11 @@ def ks_test(reference: ArrayLike, current: ArrayLike) -> DriftResult:
     x, y = x[~np.isnan(x)], y[~np.isnan(y)]
     if x.size == 0 or y.size == 0:
         raise ValueError("both samples need at least one non-missing value")
+    if max(x.size, y.size) > KS_EXACT_MAX_N:
+        d = ks_statistic_sorted(_sorted(x), _sorted(y))
+        en = x.size * y.size / (x.size + y.size)
+        p = float(np.clip(stats.kstwo.sf(d, np.round(en)), 0.0, 1.0))
+        return DriftResult("ks", d, int(x.size), int(y.size), p_value=p)
     with warnings.catch_warnings():
         # Near-identical samples of equal size (a period against the previous
         # one) can make SciPy's exact p-value fail; it then uses the asymptotic
