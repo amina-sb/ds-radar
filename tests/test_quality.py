@@ -9,10 +9,12 @@ from ds_radar.metrics import psi
 from ds_radar.quality import (
     cardinality_change,
     constant_change,
+    constant_change_from_sorted,
     duplicate_change,
     missing_change,
     outside_range_p_value,
     range_change,
+    sorted_values,
 )
 
 
@@ -123,6 +125,20 @@ def test_numeric_top_value_matches_the_value_counts() -> None:
     assert res.n_unique_reference == len(counts)
     assert res.top_value_reference == counts.index[0]
     assert res.top_share_reference == pytest.approx(counts.iloc[0] / counts.sum())
+
+
+@pytest.mark.parametrize("dtype", ["int64", "float64", "Int64", "uint8"])
+def test_constant_change_from_sorted_matches_constant_change(dtype: str) -> None:
+    rng = np.random.default_rng(8)
+    ref = pd.Series(rng.poisson(3.0, 2_000), dtype=dtype)
+    cur = pd.Series(rng.poisson(1.0, 500), dtype=dtype)
+    if dtype in ("float64", "Int64"):  # the integer dtypes cannot hold a missing value
+        ref[::7], cur[::11] = None, None
+    shared = constant_change_from_sorted(sorted_values(ref), sorted_values(cur))
+    assert shared == constant_change(ref, cur)
+    # the float copy the drift checks use is still sorted
+    x = sorted_values(ref).astype(np.float64)
+    assert np.array_equal(x, np.sort(ref.dropna().to_numpy(dtype=np.float64)))
 
 
 def test_numeric_tie_goes_to_the_smallest_value() -> None:

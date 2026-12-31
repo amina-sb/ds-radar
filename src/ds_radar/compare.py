@@ -52,9 +52,12 @@ from ds_radar.quality import (
     cardinality_change_from_counts,
     constant_change,
     constant_change_from_counts,
+    constant_change_from_sorted,
     duplicate_change,
     missing_change,
     range_change,
+    sorted_values,
+    sorts_natively,
 )
 from ds_radar.schema import SchemaDiff, schema_diff
 from ds_radar.skip import skip_reason
@@ -346,8 +349,13 @@ def _check_weights(weights: Mapping[str, float], default: float) -> None:
         raise ValueError(f"weights must be finite and non-negative, not for column(s) {bad}")
 
 
-def _sorted_values(values: pd.Series) -> NDArray[np.float64]:
+def _sorted_float(values: pd.Series) -> NDArray[np.float64]:
     return np.sort(values.dropna().to_numpy(dtype=np.float64))
+
+
+def _as_float(sorted_native: NDArray[Any]) -> NDArray[np.float64]:
+    # int64 -> float64 rounds monotonically, so the result stays sorted
+    return sorted_native.astype(np.float64, copy=False)
 
 
 def _compare_column(
@@ -362,11 +370,15 @@ def _compare_column(
     kind = infer_kind(ref) if forced_kind is None else forced_kind
     miss = missing_change(ref, cur)
     # Hash a categorical column once: the constant, identifier, cardinality
-    # and binning steps all start from the same value counts.
-    ref_counts = cur_counts = None
+    # and binning steps all start from the same value counts. Sort a numeric
+    # column once: the constant check and the drift checks below share it.
+    ref_counts = cur_counts = ref_sorted = cur_sorted = None
     if kind is ColumnKind.CATEGORICAL:
         ref_counts, cur_counts = value_counts(ref), value_counts(cur)
         const = constant_change_from_counts(ref_counts, cur_counts)
+    elif sorts_natively(ref.dtype) and sorts_natively(cur.dtype):
+        ref_sorted, cur_sorted = sorted_values(ref), sorted_values(cur)
+        const = constant_change_from_sorted(ref_sorted, cur_sorted)
     else:
         const = constant_change(ref, cur)
     findings = [
@@ -393,7 +405,8 @@ def _compare_column(
         # One sort per snapshot: the bins, the KS test and the range check
         # give the same results on sorted values, and SciPy's KS test is
         # several times faster when its input is already sorted.
-        ref_x, cur_x = _sorted_values(ref), _sorted_values(cur)
+        ref_x = _as_float(ref_sorted) if ref_sorted is not None else _sorted_float(ref)
+        cur_x = _as_float(cur_sorted) if cur_sorted is not None else _sorted_float(cur)
         bins = bin_numeric(ref_x, cur_x, t.n_bins)
         ks = ks_test(ref_x, cur_x)
         vr = range_change(ref_x, cur_x)

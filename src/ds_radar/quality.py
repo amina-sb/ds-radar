@@ -270,10 +270,24 @@ def _top_of_sorted(x: NDArray[Any]) -> tuple[int, object, float]:
     return starts.size, x[starts[i]].item(), float(runs[i] / x.size)
 
 
+def sorts_natively(dtype: Any) -> bool:
+    """Whether the constant check sorts a column of this dtype instead of hashing it."""
+    return pd.api.types.is_numeric_dtype(dtype) and not pd.api.types.is_bool_dtype(dtype)
+
+
+def sorted_values(values: pd.Series) -> NDArray[Any]:
+    """The non-missing values of a numeric column, sorted, in their own dtype.
+
+    Converting the result to float64 keeps it sorted, so the drift checks can
+    reuse it; the constant check needs the original dtype for its top value.
+    """
+    return np.sort(values.dropna().to_numpy())
+
+
 def _top(values: ArrayLike) -> tuple[int, object, float]:
     s = pd.Series(values)
-    if pd.api.types.is_numeric_dtype(s.dtype) and not pd.api.types.is_bool_dtype(s.dtype):
-        return _top_of_sorted(np.sort(s.dropna().to_numpy()))
+    if sorts_natively(s.dtype):
+        return _top_of_sorted(sorted_values(s))
     return _top_of_counts(value_counts(s))
 
 
@@ -295,6 +309,13 @@ def constant_change_from_counts(ref: pd.Series, cur: pd.Series) -> ConstantChang
     """:func:`constant_change` from the ``value_counts`` of each snapshot."""
     n_ref, top_ref, share_ref = _top_of_counts(ref)
     n_cur, top_cur, share_cur = _top_of_counts(cur)
+    return ConstantChange(n_ref, n_cur, top_ref, top_cur, share_ref, share_cur)
+
+
+def constant_change_from_sorted(ref: NDArray[Any], cur: NDArray[Any]) -> ConstantChange:
+    """:func:`constant_change` from the :func:`sorted_values` of each snapshot."""
+    n_ref, top_ref, share_ref = _top_of_sorted(ref)
+    n_cur, top_cur, share_cur = _top_of_sorted(cur)
     return ConstantChange(n_ref, n_cur, top_ref, top_cur, share_ref, share_cur)
 
 
