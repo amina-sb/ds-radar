@@ -5,6 +5,7 @@ import pytest
 from ds_radar.binning import ColumnKind
 from ds_radar.compare import Status, Thresholds, compare, worst
 from ds_radar.metrics import chi_square_test, psi
+from ds_radar.report import to_dict
 
 
 def _frame(rng: np.random.Generator, n: int, shift: float = 0.0) -> pd.DataFrame:
@@ -310,6 +311,40 @@ def test_ignored_columns_are_dropped_from_every_check() -> None:
     assert res.schema.unchanged
     assert res.duplicates.duplicates_current == 50
     assert [c.column for c in res.columns] == ["age", "plan"]
+
+
+def test_unread_ignored_columns_give_the_same_comparison() -> None:
+    rng = np.random.default_rng(14)
+    ref = _frame(rng, 1_000).assign(batch=1, loaded_at=range(1_000))
+    cur = _frame(rng, 1_000).assign(loaded_at=range(1_000))
+    ignore = ["batch", "loaded_at"]
+    header = [*ref.columns]
+    loaded = compare(ref, cur, ignore=ignore, weights={"age": 2.0})
+    unread = compare(
+        ref.drop(columns=ignore),
+        cur.drop(columns="loaded_at"),
+        ignore=ignore,
+        weights={"age": 2.0},
+        header=header,
+    )
+    assert to_dict(unread, bins=True) == to_dict(loaded, bins=True)
+    assert unread.ignored == ignore
+
+
+def test_header_checks_names_and_unread_columns() -> None:
+    df = pd.DataFrame({"a": [1.0, 2.0], "k": [1, 2]})
+    header = ["a", "k", "blob"]
+    with pytest.raises(ValueError, match="neither snapshot"):
+        compare(df, df, ignore=["blob", "bolb"], header=header)
+    # an unread ignored column is still known, so the conflicts are reported as such
+    with pytest.raises(ValueError, match="cannot have a weight"):
+        compare(df, df, ignore=["blob"], weights={"blob": 1.0}, header=header)
+    with pytest.raises(ValueError, match="cannot also be ignored"):
+        compare(df, df, ignore=["blob"], keys=["blob"], header=header)
+    with pytest.raises(ValueError, match=r"\['blob'\] in the header were not read"):
+        compare(df, df, header=header)
+    with pytest.raises(ValueError, match=r"does not list column\(s\) \['k'\]"):
+        compare(df, df, header=["a"])
 
 
 def test_key_columns_for_duplicates() -> None:
