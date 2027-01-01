@@ -6,7 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `readers.snapshot_columns` reads the column names of a CSV header or a
+  Parquet schema without reading rows, and `read_snapshot(skip=...)` leaves
+  the named columns unread.
+- `compare(header=...)`: the column names of both snapshot files, for frames
+  read without their ignored columns. Names in `ignore`, `keys`,
+  `overrides`, `kinds` and `weights` are checked against it, and a header
+  column in neither frame must be ignored.
+- `benchmarks/ignored_columns.py`: time and peak memory of a comparison with
+  an ignored free-text column, read and unread.
+
 ### Changed
+
+- The command-line tool leaves ignored columns unread. With a 160-character
+  text column ignored, peak memory at 1 million rows per snapshot falls from
+  1.12 to 0.79 GB (CSV) and from 1.30 to 0.74 GB (Parquet), and Parquet
+  comparisons run 1.5x faster; reports are unchanged (docs/design.md,
+  section 13).
 
 - `ks_test` computes the statistic from one merge of the two sorted samples
   above 10,000 values per sample instead of calling `ks_2samp`, with the same

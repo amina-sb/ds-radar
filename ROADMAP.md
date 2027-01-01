@@ -145,14 +145,15 @@ tagged by hand.
       distinct count feeds the constant check and the duplicate shortcut
       (docs/design.md, section 13)
 
+- [x] Leave ignored columns unread in the CLI (`read_snapshot(skip=...)`),
+      with every name still checked against the file headers
+      (`snapshot_columns`, `compare(header=...)`): peak memory 1.12 -> 0.79 GB
+      for CSV and 1.30 -> 0.74 GB for Parquet at 1 million rows per snapshot
+      with an ignored text column (docs/design.md, section 13)
+- [ ] Release 0.9.0 (faster KS test, ignored columns unread)
+
 ## Ideas
 
 - Read Parquet snapshots column by column in the CLI, so only one column of
   each snapshot is in memory at a time (the duplicate check would then need a
   row hash built up column by column)
-- First step towards it: leave ignored columns unread (`columns=` for
-  Parquet, `usecols` for CSV), since `compare` drops them from every check.
-  The catch is that `compare` checks every `ignore`, `keys` and `weights`
-  name against the loaded frames, so a typo raises; with the ignored
-  columns not loaded, those checks have to run against the file headers
-  instead, and the report still has to list the ignored names
