@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-__all__ = ["align_inferred_dtypes", "is_text_format", "read_snapshot"]
+__all__ = ["align_inferred_dtypes", "is_text_format", "read_snapshot", "snapshot_columns"]
 
 _PARQUET = (".parquet", ".pq")
 _TEXT = {".csv": ",", ".tsv": "\t", ".txt": ","}
@@ -32,24 +32,74 @@ def is_text_format(path: str | Path) -> bool:
     return _base_suffix(Path(path)) in _TEXT
 
 
-def read_snapshot(path: str | Path, *, dates: Sequence[str] = ()) -> pd.DataFrame:
-    """Read a CSV/TSV (plain or compressed) or Parquet snapshot.
+def _parquet_error(path: Path, e: Exception) -> Exception:
+    if isinstance(e, ImportError):
+        return ImportError("reading Parquet needs pyarrow: pip install 'ds-radar[parquet]'")
+    return ValueError(f"{path}: cannot parse: {e}")
 
-    ``dates`` names CSV columns to parse as timestamps, so they are recognised
-    as datetime columns instead of being compared as text. Parquet timestamps
-    need no help. Reading Parquet requires ``pyarrow``.
+
+def _parquet_columns(path: Path) -> list[str]:
+    import pyarrow.parquet as pq
+
+    schema = pq.read_schema(path)
+    # pandas stores a named index as a column and restores it as the index
+    meta = schema.pandas_metadata or {}
+    index = {c for c in meta.get("index_columns", []) if isinstance(c, str)}
+    return [c for c in schema.names if c not in index]
+
+
+def _csv_columns(path: Path, sep: str) -> list[str]:
+    try:
+        return [str(c) for c in pd.read_csv(path, sep=sep, nrows=0).columns]
+    except ValueError as e:  # includes pandas' EmptyDataError
+        raise ValueError(f"{path}: cannot parse: {e}") from None
+
+
+def snapshot_columns(path: str | Path) -> list[str]:
+    """Column names of a snapshot, read from its header or Parquet schema only.
+
+    The names are those :func:`read_snapshot` gives the columns, including
+    pandas' renaming of repeated CSV headers (``a``, ``a.1``).
     """
     path = Path(path)
     suffix = _base_suffix(path)
     if suffix in _PARQUET:
         try:
-            df = pd.read_parquet(path)
-        except ImportError as e:
-            raise ImportError(
-                "reading Parquet needs pyarrow: pip install 'ds-radar[parquet]'"
-            ) from e
-        except ValueError as e:  # includes pyarrow's ArrowInvalid
-            raise ValueError(f"{path}: cannot parse: {e}") from None
+            return _parquet_columns(path)
+        except (ImportError, ValueError) as e:  # includes pyarrow's ArrowInvalid
+            raise _parquet_error(path, e) from None
+    if suffix in _TEXT:
+        return _csv_columns(path, _TEXT[suffix])
+    raise ValueError(f"{path}: unsupported file type {suffix or '(none)'!r}; use CSV or Parquet")
+
+
+def read_snapshot(
+    path: str | Path,
+    *,
+    dates: Sequence[str] = (),
+    skip: Sequence[str] = (),
+) -> pd.DataFrame:
+    """Read a CSV/TSV (plain or compressed) or Parquet snapshot.
+
+    ``dates`` names CSV columns to parse as timestamps, so they are recognised
+    as datetime columns instead of being compared as text. Parquet timestamps
+    need no help. Reading Parquet requires ``pyarrow``.
+
+    ``skip`` names columns to leave unread, so they never take memory or
+    parsing time. Names that are not in the file are not an error here; the
+    caller checks them against :func:`snapshot_columns`.
+    """
+    path = Path(path)
+    suffix = _base_suffix(path)
+    skipped = set(skip)
+    if suffix in _PARQUET:
+        try:
+            columns = None
+            if skipped:
+                columns = [c for c in _parquet_columns(path) if c not in skipped]
+            df = pd.read_parquet(path, columns=columns)
+        except (ImportError, ValueError) as e:  # includes pyarrow's ArrowInvalid
+            raise _parquet_error(path, e) from None
         missing = sorted(set(dates) - set(map(str, df.columns)))
         if missing:
             raise ValueError(f"{path}: no column(s) {missing}")
@@ -57,8 +107,15 @@ def read_snapshot(path: str | Path, *, dates: Sequence[str] = ()) -> pd.DataFram
             df[c] = pd.to_datetime(df[c])
         return df
     if suffix in _TEXT:
+        sep = _TEXT[suffix]
+        usecols = None
+        if skipped:
+            # positions, not names: a repeated header is read as a, a.1, and
+            # skipping "a" must leave "a.1"
+            header = _csv_columns(path, sep)
+            usecols = [i for i, c in enumerate(header) if c not in skipped]
         try:
-            df = pd.read_csv(path, sep=_TEXT[suffix], low_memory=False)
+            df = pd.read_csv(path, sep=sep, low_memory=False, usecols=usecols)
         except ValueError as e:  # includes pandas' ParserError
             raise ValueError(f"{path}: cannot parse: {e}") from None
         missing = sorted(set(dates) - set(df.columns))

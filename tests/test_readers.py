@@ -5,7 +5,12 @@ import pandas as pd
 import pytest
 
 from ds_radar import compare
-from ds_radar.readers import align_inferred_dtypes, is_text_format, read_snapshot
+from ds_radar.readers import (
+    align_inferred_dtypes,
+    is_text_format,
+    read_snapshot,
+    snapshot_columns,
+)
 
 
 def _write(path: Path, text: str) -> Path:
@@ -102,3 +107,58 @@ def test_corrupt_parquet_names_the_file(tmp_path: Path) -> None:
     path = _write(tmp_path / "bad.parquet", "not parquet")
     with pytest.raises(ValueError, match=r"bad\.parquet: cannot parse"):
         read_snapshot(path)
+
+
+def test_snapshot_columns_reads_only_the_header(tmp_path: Path) -> None:
+    # the second row would fail to parse, so a full read cannot be what answers
+    path = _write(tmp_path / "a.csv", "x,y,x\n1,2,3\n4,5,6,7,8\n")
+    assert snapshot_columns(path) == ["x", "y", "x.1"]
+    assert snapshot_columns(_write(tmp_path / "a.tsv", "p\tq\n1\t2\n")) == ["p", "q"]
+
+
+def test_snapshot_columns_of_parquet_leave_out_the_index(tmp_path: Path) -> None:
+    pytest.importorskip("pyarrow")
+    df = pd.DataFrame({"a": [1, 2], "b": ["u", "v"]}, index=pd.Index([7, 8], name="id"))
+    df.to_parquet(tmp_path / "named.parquet")
+    df.reset_index(drop=True).to_parquet(tmp_path / "range.parquet")
+    assert snapshot_columns(tmp_path / "named.parquet") == ["a", "b"]
+    assert snapshot_columns(tmp_path / "range.parquet") == ["a", "b"]
+
+
+def test_snapshot_columns_errors_name_the_file(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match=r"empty\.csv: cannot parse"):
+        snapshot_columns(_write(tmp_path / "empty.csv", ""))
+    with pytest.raises(ValueError, match="unsupported file type '.json'"):
+        snapshot_columns(tmp_path / "a.json")
+
+
+def test_skipped_csv_columns_are_left_unread(tmp_path: Path) -> None:
+    # "note" holds text in the first row and a number in the second: read, it
+    # would become an object column; unread, nothing about it is parsed
+    path = _write(tmp_path / "a.csv", "x,note,t\n1,a b,2026-11-01\n2,7,2026-11-02\n")
+    full = read_snapshot(path, dates=["t"])
+    out = read_snapshot(path, dates=["t"], skip=["note", "not-a-column"])
+    pd.testing.assert_frame_equal(out, full.drop(columns="note"))
+
+
+def test_skipping_a_repeated_csv_header_keeps_its_copy(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.csv", "x,y,x\n1,2,3\n")
+    assert read_snapshot(path, skip=["x"]).columns.tolist() == ["y", "x.1"]
+    assert read_snapshot(path, skip=["x.1"]).columns.tolist() == ["x", "y"]
+
+
+def test_skipped_parquet_columns_are_left_unread(tmp_path: Path) -> None:
+    pytest.importorskip("pyarrow")
+    df = pd.DataFrame(
+        {"a": [1, 2], "blob": ["u" * 100, "v"], "t": pd.date_range("2026-01-01", periods=2)},
+        index=pd.Index([7, 8], name="id"),
+    )
+    df.to_parquet(tmp_path / "a.parquet")
+    out = read_snapshot(tmp_path / "a.parquet", skip=["blob"])
+    pd.testing.assert_frame_equal(out, df.drop(columns="blob"))
+
+
+def test_skipped_date_column_is_reported_missing(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.csv", "t,x\n2026-11-01,1\n")
+    with pytest.raises(ValueError, match=r"no column\(s\) \['t'\]"):
+        read_snapshot(path, dates=["t"], skip=["t"])
