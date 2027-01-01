@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-31
+
+Less time and memory on large snapshots.
+
 ### Added
 
 - `readers.snapshot_columns` reads the column names of a CSV header or a
@@ -307,7 +311,8 @@ First release: the MVP (stages 1-4 of the roadmap).
 
 - Parse errors in a snapshot file now name the file.
 
-[Unreleased]: https://github.com/amina-sb/ds-radar/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/amina-sb/ds-radar/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/amina-sb/ds-radar/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/amina-sb/ds-radar/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/amina-sb/ds-radar/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/amina-sb/ds-radar/compare/v0.5.0...v0.6.0

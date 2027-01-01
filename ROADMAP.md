@@ -11,10 +11,10 @@ detection and the multivariate check; 0.4.0 adds the comparison by period;
 0.5.0 compares periods with the previous period or the previous season; 0.6.0
 stores bin counts and re-draws stored reports, single and by period; 0.7.0
 makes `compare` 3-4 times faster on large tables; 0.8.0 grades by column
-weight.
+weight; 0.9.0 speeds up the KS test and leaves ignored columns unread.
 
 **Next up:** the Ideas below. The release tags cannot be pushed from the
-scheduled runs (the push is refused), so v0.1.0 to v0.8.0 still need to be
+scheduled runs (the push is refused), so v0.1.0 to v0.9.0 still need to be
 tagged by hand.
 
 ## Stage 1 - Drift metrics (done)
@@ -85,7 +85,7 @@ tagged by hand.
 
 ## After 0.4.0
 
-- [ ] Push the release tags (v0.1.0 to v0.8.0) and create their GitHub
+- [ ] Push the release tags (v0.1.0 to v0.9.0) and create their GitHub
       releases; the CHANGELOG compare links point to them
 - [x] Compare each period with the previous one instead of a fixed reference
       (`compare_periods(..., against="previous")`, `--against previous`), for
@@ -150,7 +150,7 @@ tagged by hand.
       (`snapshot_columns`, `compare(header=...)`): peak memory 1.12 -> 0.79 GB
       for CSV and 1.30 -> 0.74 GB for Parquet at 1 million rows per snapshot
       with an ignored text column (docs/design.md, section 13)
-- [ ] Release 0.9.0 (faster KS test, ignored columns unread)
+- [x] Release 0.9.0 (faster KS test, ignored columns unread)
 
 ## Ideas
 
