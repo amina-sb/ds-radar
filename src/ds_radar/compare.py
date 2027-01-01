@@ -459,6 +459,17 @@ def _check_names(names: Iterable[str], available: set[str], what: str) -> None:
         raise ValueError(f"{what} name column(s) in neither snapshot: {unknown}")
 
 
+def _check_header(header: Iterable[str], loaded: set[str], ignored: list[str]) -> set[str]:
+    listed = {str(c) for c in header}
+    extra = sorted(loaded - listed)
+    if extra:
+        raise ValueError(f"header does not list column(s) {extra} of the snapshots")
+    unread = sorted(listed - loaded - set(ignored))
+    if unread:
+        raise ValueError(f"column(s) {unread} in the header were not read and are not ignored")
+    return listed
+
+
 def compare(
     reference: pd.DataFrame,
     current: pd.DataFrame,
@@ -472,6 +483,7 @@ def compare(
     seed: int = 0,
     weights: Mapping[str, float] | None = None,
     default_weight: float = 1.0,
+    header: Iterable[str] | None = None,
 ) -> Comparison:
     """Compare a reference and a current snapshot of the same table.
 
@@ -484,6 +496,12 @@ def compare(
     are the columns that identify a row for the duplicate check (default: all
     shared columns). Column names that match nothing raise ``ValueError``, so
     a typo in a config cannot silently disable a check.
+
+    ``header`` lists the columns of both snapshot files when the frames were
+    read without their ignored columns (as the command-line tool does). Names
+    are then checked against ``header`` instead of the frames, and a column
+    in ``header`` that is in neither frame must be in ``ignore``, so nothing
+    is left out unnoticed.
 
     ``multivariate`` adds the classifier two-sample test on the columns whose
     distributions were compared (needs scikit-learn), graded on its held-out
@@ -502,6 +520,8 @@ def compare(
     current = current.rename(columns=str)
     available = set(reference.columns) | set(current.columns)
     ignored = [str(c) for c in ignore]
+    if header is not None:
+        available = _check_header(header, available, ignored)
     overrides = {str(c): o for c, o in (overrides or {}).items()}
     forced = {str(c): ColumnKind(k) for c, k in (kinds or {}).items()}
     named_weights = None if weights is None else {str(c): w for c, w in weights.items()}

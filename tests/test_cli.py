@@ -2,13 +2,17 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
 from synthetic import EXPECTED, customers, drifted
 
+from ds_radar import compare
 from ds_radar.cli import main
+from ds_radar.readers import align_inferred_dtypes, read_snapshot
+from ds_radar.report import to_dict
 
 N = 5_000
 Capture = pytest.CaptureFixture[str]
@@ -106,6 +110,34 @@ def test_column_options(snapshots: dict[str, Path], capsys: Capture) -> None:
     assert code == 1  # device and the removed column are still drift
 
 
+def test_ignored_columns_are_left_unread(
+    snapshots: dict[str, Path], capsys: Capture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ds_radar.cli as cli
+
+    loaded: list[list[str]] = []
+
+    def spy(path: Path, **kwargs: Any) -> pd.DataFrame:
+        df = read_snapshot(path, **kwargs)
+        loaded.append([str(c) for c in df.columns])
+        return df
+
+    monkeypatch.setattr(cli, "read_snapshot", spy)
+    ignore = ["device", "signup_at"]
+    args = [snapshots["ref"], snapshots["drifted"], "--ignore", ",".join(ignore)]
+    code, out, _ = _run([*args, "--dates", "signup_at", "-f", "json"], capsys)
+    assert len(loaded) == 2
+    assert all(not set(ignore) & set(cols) for cols in loaded)
+
+    # the same report as comparing the whole tables with the columns ignored
+    ref = pd.read_csv(snapshots["ref"], parse_dates=["signup_at"])
+    cur = pd.read_csv(snapshots["drifted"], parse_dates=["signup_at"])
+    ref, cur = align_inferred_dtypes(ref, cur)
+    expected = to_dict(compare(ref, cur, ignore=ignore))
+    assert json.loads(out) == json.loads(json.dumps(expected))
+    assert code == 1
+
+
 def test_alpha_is_passed_through(snapshots: dict[str, Path], capsys: Capture) -> None:
     _, out, _ = _run([snapshots["ref"], snapshots["same"], "--alpha", "0.2", "-f", "json"], capsys)
     assert json.loads(out)["thresholds"]["alpha"] == 0.2
@@ -151,6 +183,7 @@ def test_reads_parquet(snapshots: dict[str, Path], tmp_path: Path, capsys: Captu
     ("extra", "message"),
     [
         (["--ignore", "nope"], "neither snapshot"),
+        (["--ignore", "device", "--keys", "device"], "cannot also be ignored"),
         (["--dates", "nope"], "no column"),
         (["--categorical", "age", "--numeric", "age"], "both --categorical and --numeric"),
         (["--alpha", "2"], "alpha"),
@@ -417,6 +450,15 @@ def test_by_period_shows_when_a_column_started_to_drift(
     assert "2 periods of 'M' by 'signup_at', 2 compared" in lines[1]
     age = next(line for line in lines if line.startswith("age"))
     assert age.split()[1] == ".D" and age.endswith("flagged since 2026-12")
+
+
+def test_by_period_reads_an_ignored_time_column(months: dict[str, Path], capsys: Capture) -> None:
+    args = [months["ref"], months["cur"], "--by-period", "signup_at", "--freq", "M"]
+    code, out, _ = _run([*args, "--ignore", "signup_at,plan", "-f", "json"], capsys)
+    data = json.loads(out)
+    assert code == 1
+    assert [p["label"] for p in data["periods"]] == ["2026-11", "2026-12"]
+    assert data["periods"][1]["comparison"]["ignored"] == ["signup_at", "plan"]
 
 
 def test_by_period_json_and_markdown(
