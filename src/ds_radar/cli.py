@@ -37,7 +37,12 @@ from ds_radar.compare import Comparison, Status, Thresholds, compare
 from ds_radar.config import Config, read_config, read_weights
 from ds_radar.history import ReportDiff, diff_reports, read_report
 from ds_radar.periods import PeriodComparison, compare_periods
-from ds_radar.readers import align_inferred_dtypes, is_text_format, read_snapshot
+from ds_radar.readers import (
+    align_inferred_dtypes,
+    is_text_format,
+    read_snapshot,
+    snapshot_columns,
+)
 from ds_radar.render import to_html, to_markdown, to_text
 from ds_radar.render_periods import periods_to_html, periods_to_markdown, periods_to_text
 from ds_radar.report import (
@@ -229,9 +234,18 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def _read(path: str, dates: Sequence[str]) -> pd.DataFrame:
+def _read(path: str, dates: Sequence[str], skip: Sequence[str]) -> pd.DataFrame:
     try:
-        return read_snapshot(path, dates=dates)
+        return read_snapshot(path, dates=[c for c in dates if c not in skip], skip=skip)
+    except OSError as e:
+        raise InputError(f"cannot read {path}: {e.strerror or e}") from None
+    except (ValueError, ImportError) as e:
+        raise InputError(str(e)) from None
+
+
+def _header(path: str) -> list[str]:
+    try:
+        return snapshot_columns(path)
     except OSError as e:
         raise InputError(f"cannot read {path}: {e.strerror or e}") from None
     except (ValueError, ImportError) as e:
@@ -320,8 +334,14 @@ def _run(args: argparse.Namespace) -> Comparison | PeriodComparison:
         weights = {**(weights or {}), **({} if args.weights is None else _weights(args.weights))}
     default_weight = cfg.default_weight if args.default_weight is None else args.default_weight
 
-    reference = _read(args.reference, dates)
-    current = _read(args.current, current_dates)
+    # ignored columns are left unread; compare checks every name against the
+    # file headers instead. The time column is sliced on even when ignored.
+    skip = [c for c in ignore if c != args.by_period]
+    header = None
+    if skip:
+        header = list(dict.fromkeys([*_header(args.reference), *_header(args.current)]))
+    reference = _read(args.reference, dates, skip)
+    current = _read(args.current, current_dates, skip)
     if is_text_format(args.reference) and is_text_format(args.current):
         reference, current = align_inferred_dtypes(reference, current)
     options: dict[str, Any] = {
@@ -333,6 +353,7 @@ def _run(args: argparse.Namespace) -> Comparison | PeriodComparison:
         "multivariate": args.multivariate or cfg.multivariate,
         "weights": weights,
         "default_weight": default_weight,
+        "header": header,
     }
     try:
         if args.by_period is not None:
