@@ -476,6 +476,10 @@ columns count:
 ds-radar train.csv today.csv --weights importance.json --default-weight 0
 ```
 
+Ignored columns, from the file or `--ignore`, are not read at all, so a wide
+free-text column costs neither parsing time (for Parquet) nor memory. Their
+names are still checked against the file headers, so a typo is an error.
+
 Command-line `--ignore`, `--dates`, `--categorical`, `--numeric` and
 `--weights` add to the file; `--keys`, `--alpha` and `--default-weight`
 replace it. With weights, `--fail-on-new` also gates on the table findings

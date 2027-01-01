@@ -1405,6 +1405,55 @@ columns twice as slow and needs `pyarrow`; with pandas 3 and `pyarrow`
 installed, the CSV reader already returns Arrow-backed strings, which hash in
 0.20 s. The benchmark keeps `object` strings, the pandas 2 default.
 
+### Ignored columns are not read
+
+A column in `ignore` is dropped by `compare` before any check, but the
+command-line tool used to read it first, parse it and keep it in memory;
+`compare` then copied it again while renaming and dropping columns. Free
+text (a log message, a JSON payload, a comment) is the column most often
+ignored and usually the largest. Since 0.9.0 the CLI leaves ignored columns
+unread: `read_snapshot(skip=...)` passes the other columns to
+`pd.read_parquet(columns=...)` or, by position, to `pd.read_csv(usecols=...)`
+(positions, because pandas renames a repeated header to `a`, `a.1` and
+skipping `a` must keep `a.1`).
+
+The catch was validation. `compare` checks every name in `ignore`, `keys`,
+`overrides`, `kinds` and `weights` against the loaded frames, so that a typo
+in a config raises instead of silently disabling a check. With the ignored
+columns not loaded, a correct `ignore` would have looked like a typo, and a
+key or weight on an ignored column would have been reported as unknown
+rather than as the conflict it is. The CLI therefore reads both file headers
+(`snapshot_columns`: the CSV header row or the Parquet schema, without
+rows) and passes them as `compare(header=...)`; names are checked against
+the headers, and a header column missing from both frames must be ignored.
+The second rule keeps the option from being a way to drop columns without a
+trace. Reports are identical to those of a full read (tested on the CLI's
+JSON output). The `--by-period` column is read even when it is ignored,
+since the periods are cut from it. Without ignored columns the CLI reads
+the files as before and never opens the headers separately.
+
+Measured with `benchmarks/ignored_columns.py`: reference and current of
+1 million rows each with the benchmark table's columns plus a 160-character
+message that is ignored, each comparison in a fresh process, two runs, the
+shorter time and the lower peak shown (the runs differed by at most 0.1 s
+and 20 MB):
+
+| format  | files  | time, read / unread | peak memory, read / unread |
+|---------|-------:|--------------------:|---------------------------:|
+| CSV     | 524 MB | 3.6 s / 3.5 s       | 1.12 GB / 0.79 GB          |
+| Parquet | 159 MB | 1.6 s / 1.1 s       | 1.30 GB / 0.74 GB          |
+
+Parquet stores columns apart, so an unread column costs nothing. The CSV
+parser still has to tokenise every field to find the next one, so the time
+barely changes at 1 million rows; the saving is the converted column and its
+copies. One run at 2 million rows gave 9.6 s / 6.7 s and 2.0 / 1.4 GB for
+CSV and 3.8 s / 2.6 s and 1.9 / 1.4 GB for Parquet.
+
+Reading Parquet one column at a time, so that only one column of each
+snapshot is in memory, is the next step and a larger one: the duplicate
+check hashes whole rows, and the row hash would have to be built up column
+by column.
+
 ## 14. Known limitations
 
 - The column checks are univariate. A change in the joint distribution with
@@ -1429,8 +1478,9 @@ installed, the CSV reader already returns Arrow-backed strings, which hash in
   once it moves enough mass for PSI or KS.
 - The range check uses the reference minimum and maximum, so a single extreme
   value in the reference masks everything up to it.
-- The CLI reads both snapshots fully into memory. Tables that do not fit need
-  to be sampled before the comparison.
+- The CLI reads both snapshots into memory, all columns except the ignored
+  ones (section 13). Tables that do not fit need to be sampled before the
+  comparison.
 
 ## References
 
