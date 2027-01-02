@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `range_trim` in `Thresholds` (and in the config file, globally or per
+  column): the range check takes its bounds from the `(k + 1)`-th smallest
+  and largest reference values, so `k` stray extremes in the reference no
+  longer mask everything up to them. The p-value stays exact, a
+  hypergeometric tail that equals the old closed form at `k = 0`
+  (docs/design.md, section 8). `range_change(..., trim=k)` and
+  `outside_range_p_value(..., trim=k)` take it directly.
+- `RangeChange.trim`, `.lower` and `.upper`, and `trim`, `lower` and `upper`
+  in each JSON range entry; reports without them read back with no trim.
+- The README's config example is checked by the test suite.
+
+### Changed
+
+- JSON reports list `range_trim` with the other thresholds.
+
 ## [0.9.0] - 2026-12-31
 
 Less time and memory on large snapshots.

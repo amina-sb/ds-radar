@@ -152,8 +152,16 @@ tagged by hand.
       with an ignored text column (docs/design.md, section 13)
 - [x] Release 0.9.0 (faster KS test, ignored columns unread)
 
+## After 0.9.0
+
+- [x] Trimmed range for the range check (`range_trim`), with an exact
+      hypergeometric p-value, so stray extremes in the reference do not
+      mask broken rows (docs/design.md, section 8)
+
 ## Ideas
 
 - Read Parquet snapshots column by column in the CLI, so only one column of
   each snapshot is in memory at a time (the duplicate check would then need a
   row hash built up column by column)
+- Suggest a `range_trim` for a numeric column when the ends of its reference
+  look like stray values (a maximum far beyond the next largest value)
