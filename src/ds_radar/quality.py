@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -128,17 +129,29 @@ def _log_comb(n: int, k: int) -> float:
     return float(special.gammaln(n + 1) - special.gammaln(k + 1) - special.gammaln(n - k + 1))
 
 
-def outside_range_p_value(k: int, n_reference: int, n_current: int) -> float:
+def max_range_trim(n_reference: int) -> int:
+    """Largest trim that keeps the lower bound at or below the upper one."""
+    return max(0, (n_reference - 1) // 2)
+
+
+def outside_range_p_value(k: int, n_reference: int, n_current: int, trim: int = 0) -> float:
     """P(at least ``k`` of ``n_current`` values fall outside the range of ``n_reference``)
     when all values are exchangeable draws from one continuous distribution.
 
-    The reference values take ``n`` of the ``N = n + m`` ranks of the pooled
-    sample uniformly at random, and a current value is outside the reference
-    range exactly when its rank is below the lowest or above the highest
-    reference rank. Counting the rank sets for each number of such values and
-    summing the tail gives
+    The range runs from the ``(trim + 1)``-th smallest to the ``(trim + 1)``-th
+    largest reference value. The reference values take ``n`` of the
+    ``N = n + m`` ranks of the pooled sample uniformly at random, and a
+    current value is outside the range exactly when its rank is below the
+    ``r``-th reference rank from either end, ``r = trim + 1``. Counting the
+    rank sets gives
 
-        P(K >= k) = [(k + 1) C(N - 1 - k, n - 1) + C(N - 1 - k, n)] / C(N, n).
+        P(K = j) = C(j + 2r - 1, 2r - 1) C(N - 2r - j, n - 2r) / C(N, n),
+
+    the law of the number of current values ranked before the ``2r``-th
+    reference value, so ``K >= k`` exactly when the first ``k + 2r - 1``
+    ranks hold at most ``2r - 1`` reference values: a hypergeometric tail.
+    For ``trim=0`` this is
+    ``[(k + 1) C(N - 1 - k, n - 1) + C(N - 1 - k, n)] / C(N, n)``.
 
     No distributional assumption is needed beyond exchangeability. Ties (any
     discrete column) can only keep values inside the range, so the test is
@@ -149,13 +162,17 @@ def outside_range_p_value(k: int, n_reference: int, n_current: int) -> float:
         raise ValueError("both snapshots need at least one value")
     if not 0 <= k <= m:
         raise ValueError(f"k must be in [0, {m}], got {k}")
+    if isinstance(trim, bool) or not isinstance(trim, (int, np.integer)):
+        raise ValueError(f"trim must be an integer, got {trim!r}")
+    if not 0 <= trim <= max_range_trim(n):
+        raise ValueError(f"trim must be in [0, {max_range_trim(n)}] for {n} values, got {trim}")
     if k == 0:
         return 1.0
-    total = n + m
-    log_tail = np.logaddexp(
-        np.log(k + 1) + _log_comb(total - 1 - k, n - 1), _log_comb(total - 1 - k, n)
-    )
-    return float(min(1.0, np.exp(log_tail - _log_comb(total, n))))
+    total, held = n + m, 2 * trim + 1
+    draws = k + held
+    terms = [_log_comb(n, i) + _log_comb(m, draws - i) for i in range(min(held, n) + 1)]
+    log_tail = special.logsumexp(terms) - _log_comb(total, draws)
+    return float(min(1.0, np.exp(log_tail)))
 
 
 @dataclass(frozen=True)
@@ -163,10 +180,13 @@ class RangeChange:
     """Current values outside the range the reference covered.
 
     ``below`` and ``above`` count non-missing current values strictly below
-    the reference minimum and above its maximum. ``p_value`` is
-    :func:`outside_range_p_value`: under no change, ``m`` new draws land
-    outside the range of ``n`` old ones about ``2m / (n + 1)`` times, so a
-    small reference leaves room by chance and a large one does not.
+    the lower and above the upper bound of the range: the reference minimum
+    and maximum, or with ``trim`` the ``(trim + 1)``-th smallest and largest
+    reference values, so that ``trim`` stray values at either end of the
+    reference do not widen it. ``p_value`` is :func:`outside_range_p_value`:
+    under no change, ``m`` new draws land outside the range of ``n`` old ones
+    about ``2m / (n + 1)`` times (``2m (trim + 1) / (n + 1)`` with a trim), so
+    a small reference leaves room by chance and a large one does not.
     """
 
     n_reference: int
@@ -178,6 +198,17 @@ class RangeChange:
     below: int
     above: int
     p_value: float
+    trim: int = 0
+    lower: float = math.nan
+    upper: float = math.nan
+
+    def __post_init__(self) -> None:
+        # Bounds left out are the reference extremes (no trim); the values
+        # themselves are never NaN, since missing values are dropped first.
+        if math.isnan(self.lower):
+            object.__setattr__(self, "lower", self.reference_min)
+        if math.isnan(self.upper):
+            object.__setattr__(self, "upper", self.reference_max)
 
     @property
     def share_below(self) -> float:
@@ -193,30 +224,46 @@ class RangeChange:
         return (self.below + self.above) / self.n_current
 
 
-def range_change(reference: ArrayLike, current: ArrayLike) -> RangeChange:
+def range_change(reference: ArrayLike, current: ArrayLike, trim: int = 0) -> RangeChange:
     """Compare a numeric column's current values with the range of its reference.
 
     A unit error or a broken scaling step in a few percent of rows moves
     those rows far outside the reference range but shifts little of the
     distribution's mass, so PSI and KS stay low. This check measures it
     directly. Infinite values are ordinary extreme values here.
+
+    ``trim`` leaves out that many of the smallest and of the largest
+    reference values when taking the range, so a few stray values in the
+    reference do not mask everything up to them. It is lowered to
+    ``(n - 1) // 2`` for a reference of ``n`` values, where the two bounds
+    meet; :attr:`RangeChange.trim` is the trim used.
     """
+    if isinstance(trim, bool) or not isinstance(trim, (int, np.integer)) or trim < 0:
+        raise ValueError(f"trim must be a non-negative integer, got {trim!r}")
     ref = pd.Series(reference).dropna().to_numpy(dtype=float)
     cur = pd.Series(current).dropna().to_numpy(dtype=float)
     if ref.size == 0 or cur.size == 0:
         raise ValueError("both snapshots need at least one non-missing value")
-    lo, hi = float(ref.min()), float(ref.max())
+    trim = min(int(trim), max_range_trim(ref.size))
+    if trim:
+        part = np.partition(ref, (trim, ref.size - 1 - trim))
+        lo, hi = float(part[trim]), float(part[ref.size - 1 - trim])
+    else:
+        lo, hi = float(ref.min()), float(ref.max())
     below, above = int((cur < lo).sum()), int((cur > hi).sum())
     return RangeChange(
         n_reference=ref.size,
         n_current=cur.size,
-        reference_min=lo,
-        reference_max=hi,
+        reference_min=float(ref.min()),
+        reference_max=float(ref.max()),
         current_min=float(cur.min()),
         current_max=float(cur.max()),
         below=below,
         above=above,
-        p_value=outside_range_p_value(below + above, ref.size, cur.size),
+        p_value=outside_range_p_value(below + above, ref.size, cur.size, trim),
+        trim=trim,
+        lower=lo,
+        upper=hi,
     )
 
 

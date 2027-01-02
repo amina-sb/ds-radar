@@ -11,6 +11,7 @@ from ds_radar.quality import (
     constant_change,
     constant_change_from_sorted,
     duplicate_change,
+    max_range_trim,
     missing_change,
     outside_range_p_value,
     range_change,
@@ -242,6 +243,47 @@ def test_outside_range_p_value_matches_rank_enumeration(n: int, m: int) -> None:
         assert outside_range_p_value(k, n, m) == pytest.approx(expected, abs=1e-12)
 
 
+@pytest.mark.parametrize(
+    ("n", "m", "trim"), [(3, 3, 1), (4, 3, 1), (5, 4, 2), (7, 3, 2), (8, 5, 3)]
+)
+def test_trimmed_range_p_value_matches_rank_enumeration(n: int, m: int, trim: int) -> None:
+    total = n + m
+    counts = [0] * (m + 1)
+    for ranks in itertools.combinations(range(total), n):
+        # Current values below the (trim + 1)-th reference rank or above the
+        # (trim + 1)-th from the top.
+        lo, hi = ranks[trim], ranks[n - 1 - trim]
+        counts[(lo - trim) + (total - 1 - hi - trim)] += 1
+    for k in range(m + 1):
+        expected = sum(counts[k:]) / comb(total, n)
+        assert outside_range_p_value(k, n, m, trim) == pytest.approx(expected, abs=1e-12)
+
+
+def test_trimmed_range_p_value_without_trim_is_the_closed_form() -> None:
+    for n, m, k in [(50, 80, 3), (1_000, 200, 1), (10_000, 10_000, 9), (7, 40, 40)]:
+        total = n + m
+        closed = ((k + 1) * comb(total - 1 - k, n - 1) + comb(total - 1 - k, n)) / comb(total, n)
+        assert outside_range_p_value(k, n, m, 0) == pytest.approx(closed, rel=1e-10)
+
+
+def test_trimmed_range_count_has_the_expected_mean() -> None:
+    # E[K] = 2 m (trim + 1) / (n + 1): the current values ranked before the
+    # (2 trim + 2)-th of n reference values.
+    n, m, trim = 30, 20, 2
+    tail = [outside_range_p_value(k, n, m, trim) for k in range(1, m + 1)]
+    assert sum(tail) == pytest.approx(2 * m * (trim + 1) / (n + 1), rel=1e-10)
+
+
+def test_trimmed_range_p_value_rejects_bad_trims() -> None:
+    assert max_range_trim(1) == 0 and max_range_trim(2) == 0 and max_range_trim(7) == 3
+    with pytest.raises(ValueError, match="trim must be in"):
+        outside_range_p_value(1, 6, 5, trim=3)
+    with pytest.raises(ValueError, match="trim must be in"):
+        outside_range_p_value(1, 6, 5, trim=-1)
+    with pytest.raises(ValueError, match="integer"):
+        outside_range_p_value(1, 6, 5, trim=1.0)  # type: ignore[arg-type]
+
+
 def test_outside_range_p_value_edge_cases() -> None:
     assert outside_range_p_value(0, 1_000_000, 1_000_000) == 1.0
     assert outside_range_p_value(7, 1, 7) == pytest.approx(1.0)
@@ -270,6 +312,50 @@ def test_range_change_counts_values_below_and_above() -> None:
     assert res.n_reference == 3 and res.n_current == 6
     assert res.share == pytest.approx(0.5)
     assert res.share_below == pytest.approx(1 / 6)
+
+
+def test_trimmed_range_leaves_out_stray_reference_values() -> None:
+    rng = np.random.default_rng(12)
+    ref = rng.normal(100.0, 10.0, 2_000)
+    ref[:2] = [1e9, -1e9]  # two stray values in the reference
+    cur = rng.normal(100.0, 10.0, 2_000)
+    cur[:40] = 5e6  # 2% of rows broken, all below the stray maximum
+    plain = range_change(ref, cur)
+    assert plain.above == 0 and plain.p_value == 1.0
+    trimmed = range_change(ref, cur, trim=1)
+    assert trimmed.trim == 1
+    assert (trimmed.reference_min, trimmed.reference_max) == (-1e9, 1e9)
+    assert trimmed.lower == np.sort(ref)[1] and trimmed.upper == np.sort(ref)[-2]
+    assert trimmed.above >= 40 and trimmed.p_value < 1e-6
+
+
+def test_range_change_without_trim_has_the_extremes_as_bounds() -> None:
+    res = range_change([3.0, 1.0, 2.0], [0.0, 4.0])
+    assert res.trim == 0
+    assert (res.lower, res.upper) == (1.0, 3.0)
+
+
+def test_range_trim_is_capped_where_the_bounds_meet() -> None:
+    res = range_change([1.0, 5.0, 2.0, 4.0], [3.0, 6.0], trim=5)
+    assert res.trim == 1
+    assert (res.lower, res.upper) == (2.0, 4.0)
+    assert res.above == 1
+    one = range_change([2.0], [1.0, 2.0], trim=3)
+    assert one.trim == 0 and one.below == 1
+    with pytest.raises(ValueError, match="non-negative integer"):
+        range_change([1.0, 2.0], [1.0], trim=-1)
+
+
+def test_trimmed_range_test_holds_its_level_under_no_change() -> None:
+    rng = np.random.default_rng(4)
+    p = np.array(
+        [
+            range_change(rng.normal(size=200), rng.normal(size=300), trim=3).p_value
+            for _ in range(2_000)
+        ]
+    )
+    assert np.mean(p < 0.05) <= 0.06
+    assert np.mean(p < 0.01) <= 0.015
 
 
 def test_range_change_reads_nullable_integers() -> None:
