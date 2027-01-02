@@ -458,6 +458,7 @@ Settings that belong to a pipeline go in a JSON file passed with `--config`:
   "columns": {
     "age": {"psi_warn": 0.2, "psi_drift": 0.5, "weight": 3},
     "zip_code": {"kind": "categorical"},
+    "latency_ms": {"range_trim": 2},
     "comment": {"ignore": true}
   },
   "keys": ["order_id"],
@@ -475,6 +476,13 @@ columns count:
 ```bash
 ds-radar train.csv today.csv --weights importance.json --default-weight 0
 ```
+
+The range check compares current values with the reference minimum and
+maximum, so one stray extreme in the reference (a request that hung, a test
+row with `1e9`) hides everything up to it. `range_trim: k`, in `thresholds`
+or for one column, takes the range from the `(k + 1)`-th smallest to the
+`(k + 1)`-th largest reference value instead; its p-value stays exact
+(docs/design.md, section 8).
 
 Ignored columns, from the file or `--ignore`, are not read at all, so a wide
 free-text column costs neither parsing time (for Parquet) nor memory. Their

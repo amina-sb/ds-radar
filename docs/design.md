@@ -274,9 +274,46 @@ significance. Quantile bands (share below the reference 0.1% quantile) are
 more robust to a single outlier in the reference, but a sentinel or unit error
 lands beyond any band, and the plain range is easier to explain in a report.
 
-**Limitation.** One extreme value in the reference widens the range for good;
-a reference with a stray `1e9` cannot flag anything above it. The bounds are
-in the report so this is visible.
+**Trimmed range.** One extreme value in the reference widens the range for
+good: a reference with a stray `1e9` cannot flag anything below it.
+`range_trim = t` (a `Thresholds` field, so it can be set per column) takes
+the bounds from the `r`-th smallest and `r`-th largest reference values,
+`r = t + 1`, so that `t` stray values at either end are passed over. Unlike
+a quantile band, this keeps an exact distribution-free test. With the
+reference holding a random `n`-subset of the `N` pooled ranks, `K = j`
+means `a` current values below the `r`-th reference rank and `j - a` above
+the `r`-th from the top; the two ends are arranged in `C(a + r - 1, r - 1)`
+and `C(j - a + r - 1, r - 1)` ways and the `n - 2r` other reference values
+fill `N - 2r - j` middle places. Summing over `a` with the negative-binomial
+identity `sum_a C(a + r - 1, r - 1) C(j - a + r - 1, r - 1) = C(j + 2r - 1, 2r - 1)`
+gives
+
+```
+P(K = j) = C(j + 2r - 1, 2r - 1) C(N - 2r - j, n - 2r) / C(N, n)
+```
+
+which is the law of the number of current values ranked before the `2r`-th
+reference value. So `K >= k` exactly when the first `k + 2r - 1` pooled
+ranks hold at most `2r - 1` reference values, and the p-value is a
+hypergeometric tail, a sum of `2r` terms evaluated in log space:
+
+```
+P(K >= k) = sum_{i=0}^{2r-1} C(n, i) C(m, k + 2r - 1 - i) / C(N, k + 2r - 1)
+```
+
+For `t = 0` it equals the closed form above (tested, as is the law against
+enumeration of every rank set for small `n`, `m` and `t`). Its mean is
+`2m r / (n + 1)`: each trimmed value makes room for about `2m / (n + 1)`
+more current values by chance, so the test needs correspondingly more of
+them before it calls a share significant. The trim is lowered to
+`(n - 1) // 2` for a reference of `n` values, where the two bounds meet.
+The report keeps the reference extremes and adds the trim and the bounds
+used (`trim`, `lower`, `upper` in the JSON).
+
+The default stays `t = 0`. A trim is a statement about the reference (it
+is known to hold a few bad rows), and with it a current snapshot can have a
+few values beyond the reference extremes without being flagged, which the
+plain range would have caught.
 
 ### Constant columns
 
@@ -1477,7 +1514,8 @@ by column.
   that keeps values inside it (a share of rows multiplied by 2) is only seen
   once it moves enough mass for PSI or KS.
 - The range check uses the reference minimum and maximum, so a single extreme
-  value in the reference masks everything up to it.
+  value in the reference masks everything up to it, unless `range_trim` is
+  set for that column (section 8); the trim has to be chosen by hand.
 - The CLI reads both snapshots into memory, all columns except the ignored
   ones (section 13). Tables that do not fit need to be sampled before the
   comparison.
