@@ -507,8 +507,14 @@ def _column_section(c: ColumnReport, anchor: str) -> str:
             )
     if c.value_range is not None:
         r = c.value_range
+        bounds = ""
+        if r.trim:
+            bounds = (
+                f" (bounds {_edge(r.lower)} to {_edge(r.upper)} without the {r.trim} "
+                "most extreme at each end)"
+            )
         out.append(
-            f"<p>range: reference {_edge(r.reference_min)} to {_edge(r.reference_max)}, "
+            f"<p>range: reference {_edge(r.reference_min)} to {_edge(r.reference_max)}{bounds}, "
             f"current {_edge(r.current_min)} to {_edge(r.current_max)}</p>"
         )
     if c.bins is not None:

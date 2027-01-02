@@ -6,7 +6,15 @@ import pytest
 from html_check import assert_self_contained, check_tags
 from synthetic import EXPECTED, customers, drifted
 
-from ds_radar import Comparison, FindingChange, ReportDiff, Status, compare, diff_reports
+from ds_radar import (
+    Comparison,
+    FindingChange,
+    ReportDiff,
+    Status,
+    Thresholds,
+    compare,
+    diff_reports,
+)
 from ds_radar.binning import bin_columns
 from ds_radar.render import MAX_CHART_BINS, _bin_labels, _edge, _md, to_html, to_markdown, to_text
 from ds_radar.report import to_dict
@@ -286,6 +294,15 @@ def test_html_shows_the_value_range_of_numeric_columns() -> None:
     page = to_html(compare(ref, cur))
     assert "range: reference 12,000 to 360,000, current 12 to 360,000" in page
     assert page.count("range: reference") == 1  # not for the categorical column
+
+
+def test_html_shows_the_trimmed_bounds() -> None:
+    values = np.tile([3.0, 1.0, 4.0, 1.0, 5.0, 9.0, 2.0, 6.0, 5.0, 3.0], 10)
+    ref = pd.DataFrame({"x": np.r_[values, 1e6, -1e6]})
+    page = to_html(compare(ref, ref, thresholds=Thresholds(range_trim=2)))
+    expected = "range: reference -1,000,000 to 1,000,000 (bounds 1 to 9 without the 2 most extreme"
+    assert expected in page
+    assert "(bounds" not in to_html(compare(ref, ref))
 
 
 @pytest.fixture(scope="module")
