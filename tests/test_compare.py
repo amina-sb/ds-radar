@@ -388,6 +388,35 @@ def test_unit_error_in_a_few_rows_is_graded_by_the_range_check() -> None:
     assert relaxed.column("income").status is Status.WARN
 
 
+def test_range_trim_looks_past_stray_reference_values() -> None:
+    rng = np.random.default_rng(23)
+    ref = pd.DataFrame({"latency_ms": rng.gamma(4.0, 20.0, 3_000)})
+    ref.loc[0, "latency_ms"] = 9e6  # one request that hung in the reference
+    cur = pd.DataFrame({"latency_ms": rng.gamma(4.0, 20.0, 3_000)})
+    cur.loc[:149, "latency_ms"] *= 1_000  # 5% of rows in microseconds
+    plain = compare(ref, cur).column("latency_ms")
+    assert {f.check: f.status for f in plain.findings}["out_of_range"] is Status.OK
+
+    for trimmed in (
+        compare(ref, cur, thresholds=Thresholds(range_trim=1)),
+        compare(ref, cur, overrides={"latency_ms": {"range_trim": 1}}),
+    ):
+        c = trimmed.column("latency_ms")
+        assert c.value_range is not None and c.value_range.trim == 1
+        assert c.value_range.above >= 150
+        finding = next(f for f in c.findings if f.check == "out_of_range")
+        assert finding.status is Status.DRIFT
+        assert "the reference range without its 1 most extreme values at each end" in (
+            finding.message
+        )
+
+
+@pytest.mark.parametrize("trim", [-1, 1.5, True])
+def test_range_trim_must_be_a_non_negative_integer(trim: object) -> None:
+    with pytest.raises(ValueError, match="range_trim"):
+        Thresholds(range_trim=trim)  # type: ignore[arg-type]
+
+
 def test_range_check_needs_significance_on_small_snapshots() -> None:
     ref = pd.DataFrame({"x": np.arange(20, dtype=float)})
     cur = pd.DataFrame({"x": np.r_[np.arange(1, 20, dtype=float), 25.0]})

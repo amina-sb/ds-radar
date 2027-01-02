@@ -96,6 +96,9 @@ class Thresholds:
     The weighted levels apply only when :func:`compare` is given weights: warn
     when columns graded ``warn`` or worse hold ``weighted_warn`` of the total
     weight, drift when columns graded ``drift`` hold ``weighted_drift`` of it.
+    ``range_trim`` leaves that many of the smallest and largest reference
+    values out of the range check's bounds, for references with a few stray
+    extremes; like ``n_bins`` it is a setting rather than a level.
     """
 
     psi_warn: float = 0.1
@@ -116,6 +119,7 @@ class Thresholds:
     weighted_drift: float = 0.25
     alpha: float = 0.01
     n_bins: int = 10
+    range_trim: int = 0
 
     def __post_init__(self) -> None:
         pairs = [
@@ -138,6 +142,12 @@ class Thresholds:
             raise ValueError(f"need weighted_drift <= 1, got {self.weighted_drift}")
         if not 0 < self.alpha < 1:
             raise ValueError("alpha must be in (0, 1)")
+        if (
+            isinstance(self.range_trim, bool)
+            or not isinstance(self.range_trim, int)
+            or self.range_trim < 0
+        ):
+            raise ValueError(f"range_trim must be a non-negative integer, got {self.range_trim!r}")
 
 
 @dataclass(frozen=True)
@@ -281,7 +291,8 @@ def _range_message(r: RangeChange) -> str:
         where = f"{_share(r.share_above)} above"
     else:
         where = f"{_share(r.share_below)} below and {_share(r.share_above)} above"
-    return f"{where} the reference range{_p(r.p_value)}"
+    trimmed = f" without its {r.trim} most extreme values at each end" if r.trim else ""
+    return f"{where} the reference range{trimmed}{_p(r.p_value)}"
 
 
 def _duplicate_finding(d: DuplicateChange, t: Thresholds) -> Finding:
@@ -409,7 +420,7 @@ def _compare_column(
         cur_x = _as_float(cur_sorted) if cur_sorted is not None else _sorted_float(cur)
         bins = bin_numeric(ref_x, cur_x, t.n_bins)
         ks = ks_test(ref_x, cur_x)
-        vr = range_change(ref_x, cur_x)
+        vr = range_change(ref_x, cur_x, t.range_trim)
     else:
         bins = bin_categorical_from_counts(ref_counts, cur_counts)
         card = cardinality_change_from_counts(ref_counts, cur_counts)

@@ -38,6 +38,16 @@ def test_full_config() -> None:
     assert cfg.multivariate
 
 
+def test_range_trim_in_the_config() -> None:
+    cfg = parse_config(
+        {"thresholds": {"range_trim": 1}, "columns": {"latency_ms": {"range_trim": 3}}}
+    )
+    assert cfg.thresholds.range_trim == 1
+    assert cfg.overrides == {"latency_ms": {"range_trim": 3}}
+    with pytest.raises(ValueError, match="range_trim"):
+        parse_config({"thresholds": {"range_trim": 0.5}})
+
+
 def test_column_weights_switch_on_weighted_grading() -> None:
     cfg = parse_config({"columns": {"age": {"weight": 3, "psi_drift": 0.4}, "plan": {}}})
     assert cfg.weights == {"age": 3.0}
