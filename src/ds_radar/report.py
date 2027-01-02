@@ -112,6 +112,9 @@ def _range(r: RangeChange) -> dict[str, Any]:
         "reference_max": _scalar(r.reference_max),
         "current_min": _scalar(r.current_min),
         "current_max": _scalar(r.current_max),
+        "trim": r.trim,
+        "lower": _scalar(r.lower),
+        "upper": _scalar(r.upper),
         "below": r.below,
         "above": r.above,
         "share": r.share,
@@ -323,6 +326,10 @@ def _column_from_dict(c: Mapping[str, Any]) -> ColumnReport:
             below=r["below"],
             above=r["above"],
             p_value=r["p_value"],
+            # reports written before 0.10.0 have no trim and no bounds
+            trim=r.get("trim", 0),
+            lower=_number(r.get("lower")),
+            upper=_number(r.get("upper")),
         )
     return ColumnReport(
         column=c["column"],

@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from synthetic import customers, drifted
 
-from ds_radar import Comparison, compare
+from ds_radar import Comparison, Thresholds, compare
 from ds_radar.metrics import chi_square_from_counts, psi_from_counts
 from ds_radar.periods import PeriodComparison, compare_periods
 from ds_radar.render import to_html, to_markdown, to_text
@@ -247,6 +247,34 @@ def test_read_back_without_bins_has_no_charts(drifted_comparison: Comparison) ->
     page = to_html(back)
     assert 'class="dist"' not in page
     assert to_markdown(back) == to_markdown(drifted_comparison)
+
+
+def test_read_back_keeps_the_trimmed_range() -> None:
+    # Repeated values in no particular order, so the column is not taken for a key.
+    values = np.tile([3.0, 1.0, 4.0, 1.0, 5.0, 9.0, 2.0, 6.0, 5.0, 3.0], 10)
+    ref = pd.DataFrame({"x": np.r_[values, 1e6, 0.0]})
+    cur = pd.DataFrame({"x": np.r_[values[:95], np.full(5, 500.0)]})
+    comparison = compare(ref, cur, thresholds=Thresholds(range_trim=1))
+    entry = to_dict(comparison)["columns"][0]["range"]
+    assert (entry["trim"], entry["lower"], entry["upper"]) == (1, 1.0, 9.0)
+    assert entry["reference_max"] == 1e6 and entry["above"] == 5
+    back = _read_back(comparison, bins=True)
+    assert back.columns[0].value_range == comparison.columns[0].value_range
+    assert back.thresholds.range_trim == 1
+    assert to_html(back) == to_html(comparison)
+
+
+def test_reports_without_a_trim_read_back_with_the_extremes_as_bounds() -> None:
+    ref = pd.DataFrame({"x": np.tile([2.0, 0.0, 49.0, 7.0, 7.0], 10)})
+    data = to_dict(compare(ref, ref.assign(x=ref.x + 0.5)))
+    for key in ("trim", "lower", "upper"):
+        del data["columns"][0]["range"][key]
+    del data["thresholds"]["range_trim"]
+    back = comparison_from_dict(json.loads(json.dumps(data)))
+    r = back.columns[0].value_range
+    assert r is not None and r.trim == 0
+    assert (r.lower, r.upper) == (0.0, 49.0)
+    assert back.thresholds.range_trim == 0
 
 
 def test_read_back_keeps_the_category_counts() -> None:
